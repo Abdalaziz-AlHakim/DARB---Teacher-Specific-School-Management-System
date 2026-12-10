@@ -1,0 +1,352 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-en: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-ar: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-surface-elevated: #f1f5f9;
+    --bg-input: #ffffff;
+    --border-subtle: #e2e8f0;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --accent-primary: #1e5f6b;
+    --accent-gold: #d97724;
+    --obsidian-navy: #0b1220;
+  }
+
+  [data-theme="dark"] {
+    --bg-canvas: #0b1220;
+    --bg-surface: #111a2e;
+    --bg-surface-elevated: #18243e;
+    --bg-input: #0e1729;
+    --border-subtle: #2a3a5c;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --accent-primary: #2dd4bf;
+    --accent-gold: #f59e0b;
+  }
+
+  body {
+    font-family: var(--font-en), var(--font-ar);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  [lang="ar"], .font-ar {
+    font-family: var(--font-ar);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent-gold);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skip-to-main-content link (WCAG 2.4.1) */
+.skip-link {
+  position: absolute;
+  top: -100px;
+  inset-inline-start: 1rem;
+  z-index: 100;
+  background: #0b1220;
+  color: #ffffff;
+  padding: 0.625rem 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border: 2px solid #d97724;
+}
+.skip-link:focus {
+  top: 0.75rem;
+}
+
+/* ============================================================================
+   TRUE SURFACE-LAYERED DARK MODE (ZERO WHITE BOXES)
+   ============================================================================ */
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-100,
+[data-theme="dark"] .bg-\[\#fbfaf7\],
+[data-theme="dark"] .bg-\[\#f6f5f0\] {
+  background-color: var(--bg-canvas) !important;
+}
+
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-white\/95 {
+  background-color: var(--bg-surface) !important;
+}
+
+[data-theme="dark"] .bg-slate-50\/70,
+[data-theme="dark"] .bg-stone-50,
+[data-theme="dark"] .bg-stone-50\/60,
+[data-theme="dark"] .bg-stone-50\/90,
+[data-theme="dark"] .bg-stone-100,
+[data-theme="dark"] .bg-slate-200,
+[data-theme="dark"] .bg-slate-200\/75,
+[data-theme="dark"] .bg-slate-200\/90,
+[data-theme="dark"] thead {
+  background-color: var(--bg-surface-elevated) !important;
+}
+
+[data-theme="dark"] .border-slate-100,
+[data-theme="dark"] .border-slate-200,
+[data-theme="dark"] .border-slate-300,
+[data-theme="dark"] .border-stone-100,
+[data-theme="dark"] .border-stone-200,
+[data-theme="dark"] .border-stone-200\/80,
+[data-theme="dark"] .border-stone-300,
+[data-theme="dark"] .divide-slate-100 > * + *,
+[data-theme="dark"] .divide-stone-100 > * + * {
+  border-color: var(--border-subtle) !important;
+}
+
+[data-theme="dark"] .text-slate-900,
+[data-theme="dark"] .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .text-slate-500,
+[data-theme="dark"] .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background-color: var(--bg-input) !important;
+  border-color: var(--border-subtle) !important;
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #64748b !important;
+}
+
+[data-theme="dark"] .hover\:bg-slate-50:hover,
+[data-theme="dark"] .hover\:bg-slate-100:hover,
+[data-theme="dark"] .hover\:bg-stone-100:hover {
+  background-color: #1e2d4d !important;
+}
+
+[data-theme="dark"] .bg-teal-50,
+[data-theme="dark"] .bg-teal-50\/20,
+[data-theme="dark"] .bg-teal-50\/50,
+[data-theme="dark"] .bg-teal-50\/60,
+[data-theme="dark"] .bg-teal-50\/70 {
+  background-color: rgba(30, 95, 107, 0.22) !important;
+  color: #99f6e4 !important;
+}
+
+[data-theme="dark"] .bg-sky-50 {
+  background-color: rgba(2, 132, 199, 0.2) !important;
+  color: #bae6fd !important;
+}
+
+[data-theme="dark"] .bg-emerald-50,
+[data-theme="dark"] .bg-emerald-50\/50,
+[data-theme="dark"] .bg-emerald-50\/80 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+}
+
+[data-theme="dark"] .bg-amber-50,
+[data-theme="dark"] .bg-amber-50\/40,
+[data-theme="dark"] .bg-amber-50\/80,
+[data-theme="dark"] .bg-amber-50\/90,
+[data-theme="dark"] .bg-amber-100 {
+  background-color: rgba(217, 119, 36, 0.2) !important;
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .bg-orange-50,
+[data-theme="dark"] .bg-orange-100 {
+  background-color: rgba(234, 88, 12, 0.22) !important;
+  color: #fdba74 !important;
+}
+
+[data-theme="dark"] .text-\[\#D97724\] {
+  color: #fbbf24 !important;
+}
+
+[data-theme="dark"] .border-amber-200,
+[data-theme="dark"] .border-amber-300,
+[data-theme="dark"] .border-orange-300 {
+  border-color: rgba(251, 191, 36, 0.45) !important;
+}
+
+[data-theme="dark"] .bg-rose-50,
+[data-theme="dark"] .bg-rose-50\/60,
+[data-theme="dark"] .bg-rose-50\/90,
+[data-theme="dark"] .bg-rose-100 {
+  background-color: rgba(225, 29, 72, 0.16) !important;
+  color: #fecdd3 !important;
+}
+
+[data-theme="dark"] .border-rose-200,
+[data-theme="dark"] .border-rose-300 {
+  border-color: rgba(244, 63, 94, 0.45) !important;
+}
+
+[data-theme="dark"] .border-teal-200,
+[data-theme="dark"] .border-teal-300 {
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+
+[data-theme="dark"] .border-emerald-200,
+[data-theme="dark"] .border-sky-200 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+[data-theme="dark"] .text-sky-700,
+[data-theme="dark"] .text-sky-800 {
+  color: #7dd3fc !important;
+}
+
+[data-theme="dark"] .text-teal-700,
+[data-theme="dark"] .text-teal-800,
+[data-theme="dark"] .text-teal-900,
+[data-theme="dark"] .text-teal-950 {
+  color: #5eead4 !important;
+}
+
+[data-theme="dark"] .text-emerald-700,
+[data-theme="dark"] .text-emerald-800,
+[data-theme="dark"] .text-emerald-900 {
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .text-amber-700,
+[data-theme="dark"] .text-amber-800,
+[data-theme="dark"] .text-amber-900,
+[data-theme="dark"] .text-amber-950,
+[data-theme="dark"] .text-orange-900 {
+  color: #fcd34d !important;
+}
+
+[data-theme="dark"] .text-rose-700,
+[data-theme="dark"] .text-rose-800,
+[data-theme="dark"] .text-rose-900 {
+  color: #fda4af !important;
+}
+
+/* ============================================================================
+   WCAG 2.2 AA / EN 301 549 ACCESSIBILITY PROFILES & CONTROLS
+   ============================================================================ */
+
+/* High Contrast (WCAG AAA >= 7:1) */
+[data-a11y-contrast="high"] *:focus-visible {
+  outline: 3px solid #d97724 !important;
+  outline-offset: 2px !important;
+}
+[data-a11y-contrast="high"] .border-slate-200,
+[data-a11y-contrast="high"] .border-stone-200,
+[data-a11y-contrast="high"] .border-slate-300 {
+  border-width: 2px !important;
+  border-color: currentColor !important;
+}
+[data-a11y-contrast="high"][data-theme="light"] body {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+[data-a11y-contrast="high"][data-theme="dark"] body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+/* Dyslexia-Friendly Reading (preserves Arabic ligatures via letter-spacing: normal on [lang="ar"]) */
+[data-a11y-dyslexia="true"] body {
+  letter-spacing: 0.05em !important;
+  word-spacing: 0.12em !important;
+  line-height: 1.75 !important;
+  text-align: start !important;
+}
+[data-a11y-dyslexia="true"] [lang="ar"],
+[data-a11y-dyslexia="true"] .font-ar {
+  letter-spacing: normal !important;
+}
+
+/* Motor / Keyboard-First (WCAG 2.5.8 44x44 minimum click targets) */
+[data-a11y-targets="large"] button,
+[data-a11y-targets="large"] a,
+[data-a11y-targets="large"] select,
+[data-a11y-targets="large"] input[type="checkbox"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+[data-a11y-targets="large"] *:focus {
+  outline: 2px solid #d97724;
+  outline-offset: 2px;
+}
+
+/* Motion & Seizure Safe */
+[data-a11y-motion="reduced"] *,
+[data-a11y-motion="reduced"] *::before,
+[data-a11y-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* Underline All Links */
+[data-a11y-underline="true"] a,
+[data-a11y-underline="true"] nav button {
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Student Portal Print Term Summary stylesheet */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: flex !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-card {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}

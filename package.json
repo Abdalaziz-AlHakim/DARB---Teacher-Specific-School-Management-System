@@ -1,0 +1,20 @@
+{
+  "name": "darb",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=server run dev",
+    "dev:client": "npm --workspace=client run dev",
+    "build": "npm --workspace=server run build && npm --workspace=client run build",
+    "migrate:up": "npm --workspace=server run migrate:up",
+    "migrate:down": "npm --workspace=server run migrate:down",
+    "seed": "npm --workspace=server run seed",
+    "reset": "npm --workspace=server run reset",
+    "typecheck": "npm --workspace=server run typecheck && npm --workspace=client run typecheck",
+    "test": "npm --workspace=server run test"
+  }
+}

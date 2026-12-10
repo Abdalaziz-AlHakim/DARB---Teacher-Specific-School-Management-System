@@ -1,0 +1,63 @@
+name: DARB CI Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: darb_root_password
+          MYSQL_DATABASE: darb_test
+          MYSQL_USER: darb_user
+          MYSQL_PASSWORD: darb_password
+          TZ: Africa/Cairo
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -pdarb_root_password"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=15
+
+    env:
+      NODE_ENV: test
+      TZ: Africa/Cairo
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: darb_user
+      DB_PASSWORD: darb_password
+      DB_NAME: darb_test
+      JWT_ACCESS_SECRET: darb-ci-access-secret-32-characters-minimum
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck server and client
+        run: npm run typecheck
+
+      - name: Build server and client
+        run: npm run build
+
+      - name: Check modular boundaries (dependency-cruiser)
+        run: npx --yes dependency-cruiser server/src --config .dependency-cruiser.cjs
+
+      - name: Run full automated test suite (darb_test)
+        run: npm test
