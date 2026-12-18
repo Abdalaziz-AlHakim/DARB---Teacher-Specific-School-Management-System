@@ -6,6 +6,7 @@ import { TeacherPortal } from './pages/TeacherPortal';
 import { HeadTeacherPortal } from './pages/HeadTeacherPortal';
 import { StudentPortal } from './pages/StudentPortal';
 import { AdminPortal } from './pages/AdminPortal';
+import { AssessmentGradingPage } from './pages/AssessmentGradingPage';
 import { FirstLoginPasswordScreen } from './components/FirstLoginPasswordModal';
 import { RosterGrid } from './components/RosterGrid';
 import { AppShell } from './components/AppShell';
@@ -78,6 +79,9 @@ function RoleRouter() {
   return (
     <Routes>
       {user.role === 'teacher' && <Route path="/teacher" element={<TeacherPortal />} />}
+      {user.role === 'teacher' && (
+        <Route path="/sections/:sectionId/assessments/:assessmentId/grades" element={<AssessmentGradingPage />} />
+      )}
       {user.role === 'head_teacher' && <Route path="/department" element={<HeadTeacherPortal />} />}
       {(user.role === 'teacher' || user.role === 'head_teacher') && (
         <Route path="/sections/:id/attendance/:date/:period" element={<SectionAttendanceRoute />} />

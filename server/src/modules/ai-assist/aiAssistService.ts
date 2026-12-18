@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { RuleKey } from '../../kernel/schemas/common.js';
 import type { Clock } from '../../kernel/clock.js';
 import { defaultClock } from '../../kernel/clock.js';
@@ -5,6 +6,18 @@ import type { AuthActor } from '../access/index.js';
 import { SupportService, NON_DIAGNOSIS_DISCLAIMER } from '../support/index.js';
 import { PIIStripper } from './piiStripper.js';
 import { HttpLLMClient, type LLMGateway } from './llmGateway.js';
+
+const ActionPlanResponseSchema = z.object({
+  summary: z.string().trim().min(5).max(500),
+  steps: z.array(z.string().trim().min(3).max(300)).min(1).max(5),
+  parentTalkingPoints: z.array(z.string().trim().min(3).max(300)).max(3).default([]),
+});
+
+const TrendDigestResponseSchema = z.object({
+  headline: z.string().trim().min(5).max(300),
+  insights: z.array(z.string().trim().min(5).max(300)).min(1).max(4),
+  recommendedFocus: z.string().trim().min(5).max(300),
+});
 
 export interface TranslatedFilter {
   status?: 'Open' | 'InProgress' | 'Closed' | 'Cancelled';
@@ -101,55 +114,35 @@ export class AIAssistService {
     const llmRes = await this.gateway.complete(systemPrompt, userPrompt, { jsonMode: true });
 
     if (llmRes.ok && llmRes.content) {
-      let summary = '';
-      let steps: string[] = [];
-      let parentTalkingPoints: string[] = [];
       try {
         // Strip optional markdown code fences (```json ... ```) defensively before JSON.parse
         const cleaned = llmRes.content
           .replace(/^```(?:json)?\s*/i, '')
           .replace(/\s*```$/i, '')
           .trim();
-        const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-        const rawSummary = parsed.summary ?? parsed.Summary;
-        const rawSteps = parsed.steps ?? parsed.Steps ?? parsed.actionSteps;
-        const rawPoints = parsed.parentTalkingPoints ?? parsed.parent_talking_points;
-
-        if (typeof rawSummary === 'string') summary = rawSummary.trim();
-        if (Array.isArray(rawSteps)) {
-          steps = rawSteps
-            .map((s) => String(s).trim())
-            .filter((s) => s.length > 0)
-            .slice(0, 5);
+        const raw = JSON.parse(cleaned) as Record<string, unknown>;
+        const normalized = {
+          summary: raw.summary ?? raw.Summary ?? '',
+          steps: raw.steps ?? raw.Steps ?? raw.actionSteps ?? [],
+          parentTalkingPoints: raw.parentTalkingPoints ?? raw.parent_talking_points ?? [],
+        };
+        const validated = ActionPlanResponseSchema.safeParse(normalized);
+        if (validated.success) {
+          return {
+            advisory: true,
+            fallback: false,
+            status: 'OK' as const,
+            piiStripped: true,
+            disclaimer: NON_DIAGNOSIS_DISCLAIMER,
+            summary: validated.data.summary,
+            parentTalkingPoints: validated.data.parentTalkingPoints,
+            suggestedSteps: validated.data.steps,
+          };
         }
-        if (Array.isArray(rawPoints)) {
-          parentTalkingPoints = rawPoints
-            .map((s) => String(s).trim())
-            .filter((s) => s.length > 0)
-            .slice(0, 3);
-        }
+        console.error('[AI-Assist Error] Zod validation failed on LLM output:', validated.error.issues);
       } catch (parseErr) {
         console.error('[AI-Assist Error] JSON parse fallback:', parseErr);
-        steps = llmRes.content
-          .split(/\r?\n/)
-          .map((line) => line.replace(/^[-*\d.)\s]+/, '').trim())
-          .filter((line) => line.length > 0)
-          .slice(0, 5);
       }
-
-      return {
-        advisory: true,
-        fallback: false,
-        status: 'OK' as const,
-        piiStripped: true,
-        disclaimer: NON_DIAGNOSIS_DISCLAIMER,
-        summary: summary || `Recommended support steps for ${flag.subjectName}.`,
-        parentTalkingPoints,
-        suggestedSteps:
-          steps.length > 0
-            ? steps
-            : deterministicActionPlan(flag.ruleKey, flag.subjectName, flag.observed, flag.threshold),
-      };
     }
 
     return {
@@ -199,6 +192,85 @@ export class AIAssistService {
       status: llmRes.reason ?? ('UPSTREAM_ERROR' as const),
       piiStripped: true,
       filter: deterministicFilterParse(sanitizedQuery),
+    };
+  }
+
+  /**
+   * Aggregate-only Flagged Trend Digest: computes counts by rule & subject (zero student PII)
+   * and generates a concise staff digest via LLM with strict Zod validation & deterministic fallback.
+   */
+  async summarizeFlaggedTrends(actor: AuthActor) {
+    const activeFlags = await this.supportService.listFlags(actor, {});
+    const byRule: Record<string, number> = {
+      absence_threshold: 0,
+      low_score: 0,
+      progress_decline: 0,
+    };
+    const bySubject = new Map<string, number>();
+
+    for (const f of activeFlags) {
+      byRule[f.ruleKey] = (byRule[f.ruleKey] ?? 0) + 1;
+      bySubject.set(f.subjectName, (bySubject.get(f.subjectName) ?? 0) + 1);
+    }
+
+    const topSubjects = Array.from(bySubject.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([subject, count]) => ({ subject, count }));
+
+    const aggregatePayload = {
+      totalActiveFlags: activeFlags.length,
+      byRule,
+      topSubjects,
+    };
+
+    const systemPrompt =
+      'You are an academic operations analyst. Given ONLY aggregate flag counts (no student PII), respond strictly in valid JSON format with keys: headline (1 sentence), insights (array of 2-3 concise aggregate findings), recommendedFocus (1 actionable department-level priority).';
+    const userPrompt = JSON.stringify(aggregatePayload);
+
+    const llmRes = await this.gateway.complete(systemPrompt, userPrompt, { jsonMode: true });
+    if (llmRes.ok && llmRes.content) {
+      try {
+        const cleaned = llmRes.content
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = TrendDigestResponseSchema.safeParse(JSON.parse(cleaned));
+        if (parsed.success) {
+          return {
+            advisory: true,
+            fallback: false,
+            piiStripped: true,
+            aggregates: aggregatePayload,
+            ...parsed.data,
+          };
+        }
+      } catch {
+        // Fall through to deterministic digest
+      }
+    }
+
+    const topSub = topSubjects[0];
+    const dominantRule = Object.entries(byRule).sort((a, b) => b[1] - a[1])[0];
+    return {
+      advisory: true,
+      fallback: true,
+      piiStripped: true,
+      aggregates: aggregatePayload,
+      headline:
+        activeFlags.length === 0
+          ? 'No active support flags currently require cohort intervention.'
+          : `${activeFlags.length} active support flag(s) detected across ${bySubject.size} subject(s).`,
+      insights: [
+        `Primary rule trigger: ${dominantRule?.[0] ?? 'none'} (${dominantRule?.[1] ?? 0} flags).`,
+        topSub
+          ? `Highest concentration in ${topSub.subject} (${topSub.count} active flags).`
+          : 'No subject-level concentrations detected.',
+      ],
+      recommendedFocus:
+        topSub
+          ? `Coordinate a brief curriculum & attendance check-in with teachers in ${topSub.subject}.`
+          : 'Maintain regular weekly attendance and formative assessment monitoring.',
     };
   }
 }

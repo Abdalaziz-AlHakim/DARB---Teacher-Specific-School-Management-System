@@ -10,9 +10,10 @@ import {
 
 export interface PublicLeaderboardRow {
   rank: number;
-  studentId: number;
+  studentId: number | null;
   displayName: string;
-  studentCode: string;
+  studentCode: string | null;
+  isCurrentUser: boolean;
   compositeScore: number;
   academicAvg: number;
   attendancePct: number;
@@ -21,12 +22,30 @@ export interface PublicLeaderboardRow {
   trendDelta: number | null;
 }
 
-function toPublicRow(r: RankedStudentEntry): PublicLeaderboardRow {
+function toPublicRow(r: RankedStudentEntry, actor: AuthActor): PublicLeaderboardRow {
+  const isSelf = actor.role === 'student' && r.studentId === actor.userId;
+  if (actor.role === 'student' && !isSelf) {
+    // Server-side peer anonymization: strip peer displayName, studentCode, and studentId
+    return {
+      rank: r.rank,
+      studentId: null,
+      displayName: `Student #${r.rank}`,
+      studentCode: null,
+      isCurrentUser: false,
+      compositeScore: r.compositeScore,
+      academicAvg: r.academicAvg,
+      attendancePct: r.attendancePct,
+      publishedAssessmentCount: r.publishedAssessmentCount,
+      badgeTier: r.badgeTier,
+      trendDelta: r.trendDelta,
+    };
+  }
   return {
     rank: r.rank,
     studentId: r.studentId,
     displayName: r.displayName,
     studentCode: r.studentCode,
+    isCurrentUser: isSelf,
     compositeScore: r.compositeScore,
     academicAvg: r.academicAvg,
     attendancePct: r.attendancePct,
@@ -117,7 +136,7 @@ export class LeaderboardService {
   }> {
     const candidates = await this.loadAggregatedCandidates();
     const ranked = LeaderboardCalculator.computeRankings(candidates);
-    const top15 = ranked.slice(0, 15).map(toPublicRow);
+    const top15 = ranked.slice(0, 15).map((r) => toPublicRow(r, actor));
 
     return {
       scope: 'global',
@@ -168,7 +187,7 @@ export class LeaderboardService {
       },
       totalEligibleStudents: ranked.length,
       formula: '85% Weighted Published Assessment Average + 15% Attendance Consistency (min 2 published assessments)',
-      entries: ranked.map(toPublicRow),
+      entries: ranked.slice(0, 15).map((r) => toPublicRow(r, actor)),
       ...(actor.role === 'student'
         ? { myStanding: LeaderboardCalculator.computeMyStanding(ranked, actor.userId) }
         : {}),

@@ -4,10 +4,36 @@ import { IsoDateSchema, PositiveIntSchema } from './common.js';
 export const CreateAssessmentSchema = z
   .object({
     title: z.string().trim().min(2, 'Title is required').max(160),
-    assessmentDate: IsoDateSchema,
-    maxScore: z.coerce.number().positive('Max score must be greater than 0').max(1000),
+    assessmentDate: IsoDateSchema.optional(),
+    startDate: IsoDateSchema.optional(),
+    dueDate: IsoDateSchema.optional(),
+    maxScore: z.coerce
+      .number({ invalid_type_error: 'Max score must be a whole number between 1 and 100' })
+      .finite('Max score must be a valid number')
+      .int('Max score must be a whole integer (decimals are not allowed)')
+      .min(1, 'Max score must be at least 1')
+      .max(100, 'Max score cannot exceed 100'),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    const start = val.startDate ?? val.assessmentDate;
+    if (!start) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['startDate'],
+        message: 'Start date is required',
+      });
+      return;
+    }
+    const due = val.dueDate ?? start;
+    if (due < start) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dueDate'],
+        message: 'Due date must be on or after the start date',
+      });
+    }
+  });
 export type CreateAssessmentInput = z.infer<typeof CreateAssessmentSchema>;
 
 export const ScoreEntrySchema = z

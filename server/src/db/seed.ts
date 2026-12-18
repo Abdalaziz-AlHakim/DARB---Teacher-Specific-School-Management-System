@@ -26,7 +26,9 @@ async function seed(): Promise<void> {
   const passwordHash = bcrypt.hashSync(DEMO_PASSWORD, FIXED_BCRYPT_SALT);
 
   const tablesToClear = [
+    'password_reset_attempts',
     'password_reset_requests',
+    'user_security_questions',
     'audit_logs',
     'login_attempts',
     'sessions',
@@ -124,6 +126,7 @@ async function seed(): Promise<void> {
     { id: 143, username: 'teacher_16', display_name: 'Mariam Mansour', deptId: 5 },
     { id: 144, username: 'teacher_17', display_name: 'Tarek Fathy', deptId: 6 },
     { id: 145, username: 'teacher_18', display_name: 'Laila Tawfik', deptId: 6 },
+    { id: 146, username: 'teacher_19', display_name: 'Nabil Mansour', deptId: 6 },
   ];
 
   for (const t of coreTeacherSpecs) {
@@ -203,6 +206,22 @@ async function seed(): Promise<void> {
     })),
   );
 
+  // 4b. Default Security Questions for all seeded demo accounts (deterministic hashes)
+  const defaultMcqHash = bcrypt.hashSync('cairo', FIXED_BCRYPT_SALT);
+  const defaultTfHash = bcrypt.hashSync('true', FIXED_BCRYPT_SALT);
+  const defaultMcqOptions = JSON.stringify(['Cairo', 'Alexandria', 'Giza', 'Luxor']);
+  await db('user_security_questions').insert(
+    users.map((u) => ({
+      user_id: u.id,
+      mcq_question: 'Which city is your primary DARB school campus located in?',
+      mcq_options: defaultMcqOptions,
+      mcq_answer_hash: defaultMcqHash,
+      tf_question: 'The regular DARB school week runs from Sunday through Thursday.',
+      tf_answer_hash: defaultTfHash,
+      updated_at: FIXED_TIMESTAMP,
+    })),
+  );
+
   // 5. Subjects (12 subjects across 6 departments)
   const subjects = [
     { id: 1, department_id: 1, name: 'Algebra & Calculus', code: 'MATH-101', created_at: FIXED_TIMESTAMP },
@@ -261,7 +280,7 @@ async function seed(): Promise<void> {
           subject_id: subj.id,
           teacher_id: teacher.id,
           label: sectionLabels[sIdx * 3 + group],
-          capacity: 30,
+          capacity: nextId === 3 || nextId === 8 ? 20 : 30,
           room_label: roomPool[nextId - 1],
           created_at: FIXED_TIMESTAMP,
         });
@@ -331,6 +350,7 @@ async function seed(): Promise<void> {
   ];
 
   for (const sec of sections) {
+    if (sec.id === 24) continue; // Leave 1 section unscheduled for realistic Admin Timetable Health
     const days = weekdaySets[(sec.id - 1) % weekdaySets.length];
     for (const weekday of days) {
       let periodNo = ((sec.id - 1) % 8) + 1;
@@ -442,6 +462,8 @@ async function seed(): Promise<void> {
     section_id: number;
     title: string;
     assessment_date: string;
+    start_date: string;
+    due_date: string;
     max_score: number;
     published_at: string | null;
     version: number;
@@ -472,6 +494,8 @@ async function seed(): Promise<void> {
         section_id: sec.id,
         title: 'Quiz 1 — Core Foundations',
         assessment_date: '2026-02-10',
+        start_date: '2026-02-08',
+        due_date: '2026-02-14',
         max_score: 20,
         published_at: FIXED_TIMESTAMP,
         version: 1,
@@ -484,6 +508,8 @@ async function seed(): Promise<void> {
         section_id: sec.id,
         title: 'Unit 2 — Applied Practice',
         assessment_date: '2026-02-26',
+        start_date: '2026-02-24',
+        due_date: '2026-03-02',
         max_score: 30,
         published_at: FIXED_TIMESTAMP,
         version: 1,
@@ -496,6 +522,8 @@ async function seed(): Promise<void> {
         section_id: sec.id,
         title: 'Midterm Checkpoint Exam',
         assessment_date: '2026-03-17',
+        start_date: '2026-03-15',
+        due_date: '2026-03-22',
         max_score: 50,
         published_at: FIXED_TIMESTAMP,
         version: 1,
@@ -508,6 +536,8 @@ async function seed(): Promise<void> {
         section_id: sec.id,
         title: 'Project Milestone (Draft)',
         assessment_date: '2026-03-25',
+        start_date: '2026-03-25',
+        due_date: '2026-04-01',
         max_score: 25,
         published_at: null,
         version: 1,

@@ -36,7 +36,8 @@ const EnvSchema = z.object({
   LLM_API_URL: z.string().optional().default(''),
   LLM_API_KEY: z.string().optional().default(''),
   GROQ_API_KEY: z.string().optional().default(''),
-  LLM_MODEL: z.string().default('llama-3.3-70b-versatile'),
+  LLM_MODEL: z.string().default('openai/gpt-oss-20b'),
+  LLM_FALLBACK_MODEL: z.string().default('openai/gpt-oss-120b'),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(20000).default(8000),
 });
 

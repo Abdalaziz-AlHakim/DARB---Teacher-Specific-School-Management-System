@@ -8,6 +8,10 @@ import type { Clock } from '../../kernel/clock.js';
 import { AssessmentService } from './assessmentService.js';
 
 const IdParamSchema = z.object({ id: PositiveIntSchema });
+const SectionAssessmentParamSchema = z.object({
+  sectionId: PositiveIntSchema,
+  assessmentId: PositiveIntSchema,
+});
 
 export function registerAssessmentRoutes(registrar: RouteRegistrar, deps: { clock: Clock }): void {
   const assessmentService = new AssessmentService(deps.clock);
@@ -76,6 +80,38 @@ export function registerAssessmentRoutes(registrar: RouteRegistrar, deps: { cloc
         Number(req.params.id),
         req.body,
         req.requestId,
+      );
+      res.status(200).json(formatSuccess(result));
+    },
+  });
+
+  registrar.register({
+    method: 'GET',
+    path: '/api/sections/:sectionId/assessments/:assessmentId/scores',
+    roles: ['admin', 'head_teacher', 'teacher'],
+    middlewares: [validate({ params: SectionAssessmentParamSchema })],
+    handler: async (req, res) => {
+      const data = await assessmentService.getAssessmentScores(
+        req.user!,
+        Number(req.params.assessmentId),
+        Number(req.params.sectionId),
+      );
+      res.status(200).json(formatSuccess(data));
+    },
+  });
+
+  registrar.register({
+    method: 'PUT',
+    path: '/api/sections/:sectionId/assessments/:assessmentId/scores',
+    roles: ['teacher'],
+    middlewares: [validate({ params: SectionAssessmentParamSchema, body: BatchScoresPutSchema })],
+    handler: async (req, res) => {
+      const result = await assessmentService.saveBatchScores(
+        req.user!,
+        Number(req.params.assessmentId),
+        req.body,
+        req.requestId,
+        Number(req.params.sectionId),
       );
       res.status(200).json(formatSuccess(result));
     },

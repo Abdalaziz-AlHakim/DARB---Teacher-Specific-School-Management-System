@@ -8,6 +8,11 @@ import { Errors } from '../../kernel/errors.js';
 import { defaultClock, type Clock } from '../../kernel/clock.js';
 import { defaultIdGenerator, type IdGenerator } from '../../kernel/idGenerator.js';
 import type { Role } from '../../kernel/schemas/common.js';
+import type {
+  SecurityQuestionsPayload,
+  UpdateSecurityQuestionsInput,
+  PasswordResetVerifyInput,
+} from '../../kernel/schemas/auth.js';
 import { AuditService } from '../audit/index.js';
 import type { AccessTokenPayload } from '../../http/middleware.js';
 
@@ -17,6 +22,18 @@ export const REFRESH_COOKIE_NAME = 'darb_refresh';
 const DUMMY_BCRYPT_HASH = '$2b$10$DarbSeedFixedSalt2026uN2hQ1jN2hQ1jN2hQ1jN2hQ1jN2hQ1jN';
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MINUTES = 15;
+const MAX_RESET_FAILED_ATTEMPTS = 3;
+const RESET_LOCKOUT_WINDOW_MINUTES = 30;
+
+function generateResetRequestCode(year: number): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `RST-${year}-${suffix}`;
+}
 
 export function hashRefreshToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -306,11 +323,15 @@ export class AuthService {
     }
 
     const user = await db('users').where({ username }).select('id').first();
+    const requestCode = generateResetRequestCode(now.getUTCFullYear());
     await db('password_reset_requests').insert({
+      request_code: requestCode,
       user_id: user ? Number(user.id) : null,
       requested_username: username,
       contact_note: verificationNote,
       status: 'Pending',
+      verification_status: 'unverified',
+      verified_at: null,
       ip_address: ipAddress,
       created_at: now,
     });
@@ -321,17 +342,246 @@ export class AuthService {
     };
   }
 
+  // ---------------- SECURITY QUESTIONS & 2-STEP RESET ----------------
+  async getSecurityQuestions(userId: number) {
+    const db = getDb();
+    const row = await db('user_security_questions').where({ user_id: userId }).first();
+    if (!row) {
+      return { configured: false as const };
+    }
+    const opts = typeof row.mcq_options === 'string' ? JSON.parse(row.mcq_options) : row.mcq_options;
+    return {
+      configured: true as const,
+      mcqQuestion: String(row.mcq_question),
+      mcqOptions: Array.isArray(opts) ? opts.map(String) : [],
+      tfQuestion: String(row.tf_question),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  async updateSecurityQuestions(
+    userId: number,
+    input: UpdateSecurityQuestionsInput,
+    requestId: string,
+  ): Promise<{ updated: true }> {
+    const now = this.clock.now();
+    const mcqHash = await bcrypt.hash(input.mcqAnswer.trim().toLowerCase(), 10);
+    const tfHash = await bcrypt.hash(input.tfAnswer, 10);
+
+    await withTransaction(async (tx) => {
+      const user = await tx('users').where({ id: userId }).forUpdate().first();
+      if (!user) throw Errors.unauthorized('User not found');
+
+      const matches = await bcrypt.compare(input.currentPassword, String(user.password_hash));
+      if (!matches) {
+        throw Errors.validation('Current password is incorrect', [
+          { field: 'currentPassword', message: 'Current password does not match' },
+        ]);
+      }
+
+      const existing = await tx('user_security_questions').where({ user_id: userId }).first();
+      const payload = {
+        mcq_question: input.mcqQuestion,
+        mcq_options: JSON.stringify(input.mcqOptions),
+        mcq_answer_hash: mcqHash,
+        tf_question: input.tfQuestion,
+        tf_answer_hash: tfHash,
+        updated_at: now,
+      };
+      if (existing) {
+        await tx('user_security_questions').where({ user_id: userId }).update(payload);
+      } else {
+        await tx('user_security_questions').insert({ user_id: userId, ...payload });
+      }
+
+      await this.audit.record(tx, {
+        actorId: userId,
+        action: 'AUTH_SECURITY_QUESTIONS_SET',
+        entityType: 'user',
+        entityId: userId,
+        newValue: { configured: true },
+        requestId,
+      });
+    });
+
+    return { updated: true };
+  }
+
+  private async assertResetRateLimit(username: string, ipAddress: string): Promise<void> {
+    const db = getDb();
+    const now = this.clock.now();
+    const windowStart = new Date(now.getTime() - RESET_LOCKOUT_WINDOW_MINUTES * 60 * 1000);
+
+    const [{ failCount }] = await db('password_reset_attempts')
+      .where({ ip_address: ipAddress, succeeded: false })
+      .andWhere(function () {
+        this.where({ username }).orWhere({ ip_address: ipAddress });
+      })
+      .andWhere('attempted_at', '>=', windowStart)
+      .count('* as failCount');
+
+    if (Number(failCount) >= MAX_RESET_FAILED_ATTEMPTS) {
+      throw Errors.tooManyRequests(
+        'Too many failed password reset verification attempts. Please wait 30 minutes or contact the School Admin in person.',
+      );
+    }
+  }
+
+  async lookupPasswordResetQuestions(
+    username: string,
+    studentCode: string | undefined,
+    ipAddress: string,
+  ) {
+    await this.assertResetRateLimit(username, ipAddress);
+    const db = getDb();
+    const now = this.clock.now();
+
+    const user = await db('users as u')
+      .leftJoin('student_profiles as sp', 'u.id', 'sp.user_id')
+      .where('u.username', username)
+      .select('u.id', 'u.username', 'u.role', 'u.status', 'sp.student_code as studentCode')
+      .first();
+
+    if (!user || user.status !== 'active') {
+      await db('password_reset_attempts').insert({
+        username,
+        ip_address: ipAddress,
+        succeeded: false,
+        attempted_at: now,
+      });
+      throw Errors.unauthorized('Account could not be verified. Check your username or contact the School Admin.');
+    }
+
+    if (user.role === 'student' && studentCode && studentCode.trim().length > 0) {
+      if (String(user.studentCode ?? '').toLowerCase() !== studentCode.trim().toLowerCase()) {
+        await db('password_reset_attempts').insert({
+          username,
+          ip_address: ipAddress,
+          succeeded: false,
+          attempted_at: now,
+        });
+        throw Errors.unauthorized('Account could not be verified. Check your username and student code.');
+      }
+    }
+
+    const secQ = await db('user_security_questions').where({ user_id: Number(user.id) }).first();
+    if (!secQ) {
+      return {
+        configured: false as const,
+        message: 'Security questions are not configured for this account. Please contact the School Admin in person.',
+      };
+    }
+
+    const opts = typeof secQ.mcq_options === 'string' ? JSON.parse(secQ.mcq_options) : secQ.mcq_options;
+    return {
+      configured: true as const,
+      username: String(user.username),
+      mcqQuestion: String(secQ.mcq_question),
+      mcqOptions: Array.isArray(opts) ? opts.map(String) : [],
+      tfQuestion: String(secQ.tf_question),
+    };
+  }
+
+  async verifyPasswordResetAndCreateRequest(
+    input: PasswordResetVerifyInput,
+    ipAddress: string,
+  ): Promise<{ accepted: true; requestCode: string; verificationStatus: 'verified'; message: string }> {
+    await this.assertResetRateLimit(input.username, ipAddress);
+    const db = getDb();
+    const now = this.clock.now();
+
+    const user = await db('users as u')
+      .leftJoin('student_profiles as sp', 'u.id', 'sp.user_id')
+      .where('u.username', input.username)
+      .select('u.id', 'u.username', 'u.role', 'u.status', 'sp.student_code as studentCode')
+      .first();
+
+    const secQ = user
+      ? await db('user_security_questions').where({ user_id: Number(user.id) }).first()
+      : null;
+
+    const mcqHash = secQ ? String(secQ.mcq_answer_hash) : DUMMY_BCRYPT_HASH;
+    const tfHash = secQ ? String(secQ.tf_answer_hash) : DUMMY_BCRYPT_HASH;
+
+    const [mcqOk, tfOk] = await Promise.all([
+      bcrypt.compare(input.mcqAnswer.trim().toLowerCase(), mcqHash),
+      bcrypt.compare(input.tfAnswer, tfHash),
+    ]);
+
+    const studentCodeOk =
+      !user ||
+      user.role !== 'student' ||
+      !input.studentCode ||
+      input.studentCode.trim().length === 0 ||
+      String(user.studentCode ?? '').toLowerCase() === input.studentCode.trim().toLowerCase();
+
+    if (!user || user.status !== 'active' || !secQ || !studentCodeOk || !mcqOk || !tfOk) {
+      await db('password_reset_attempts').insert({
+        username: input.username,
+        ip_address: ipAddress,
+        succeeded: false,
+        attempted_at: now,
+      });
+      throw Errors.unauthorized('Security verification failed. Check your answers and try again.');
+    }
+
+    let requestCode = generateResetRequestCode(now.getUTCFullYear());
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const collision = await db('password_reset_requests').where({ request_code: requestCode }).first();
+      if (!collision) break;
+      requestCode = generateResetRequestCode(now.getUTCFullYear());
+    }
+
+    await withTransaction(async (tx) => {
+      await tx('password_reset_attempts').insert({
+        username: input.username,
+        ip_address: ipAddress,
+        succeeded: true,
+        attempted_at: now,
+      });
+
+      await tx('password_reset_requests').insert({
+        request_code: requestCode,
+        user_id: Number(user.id),
+        requested_username: String(user.username),
+        contact_note: input.studentCode
+          ? `Identity Verified (2/2 Qs) · Student Code: ${input.studentCode}`
+          : 'Identity Verified (2/2 Security Questions)',
+        status: 'Pending',
+        verification_status: 'verified',
+        verified_at: now,
+        ip_address: ipAddress,
+        created_at: now,
+      });
+    });
+
+    return {
+      accepted: true,
+      requestCode,
+      verificationStatus: 'verified',
+      message: `Identity verified! Share reference code ${requestCode} with the School Admin to receive your temporary password.`,
+    };
+  }
+
   /**
    * Mandatory first-login password update when must_change_password === true.
+   * Also saves the user's 2 security questions when provided.
    */
   async completeFirstLoginPassword(
     userId: number,
     currentPassword: string,
     newPassword: string,
     requestId: string,
+    securityQuestions?: SecurityQuestionsPayload,
   ): Promise<{ updated: true }> {
     const now = this.clock.now();
     const newHash = await bcrypt.hash(newPassword, 10);
+    const mcqHash = securityQuestions
+      ? await bcrypt.hash(securityQuestions.mcqAnswer.trim().toLowerCase(), 10)
+      : null;
+    const tfHash = securityQuestions
+      ? await bcrypt.hash(securityQuestions.tfAnswer, 10)
+      : null;
 
     await withTransaction(async (tx) => {
       const user = await tx('users').where({ id: userId }).forUpdate().first();
@@ -356,12 +606,32 @@ export class AuthService {
         updated_at: now,
       });
 
+      if (securityQuestions && mcqHash && tfHash) {
+        const existingQ = await tx('user_security_questions').where({ user_id: userId }).first();
+        const qPayload = {
+          mcq_question: securityQuestions.mcqQuestion,
+          mcq_options: JSON.stringify(securityQuestions.mcqOptions),
+          mcq_answer_hash: mcqHash,
+          tf_question: securityQuestions.tfQuestion,
+          tf_answer_hash: tfHash,
+          updated_at: now,
+        };
+        if (existingQ) {
+          await tx('user_security_questions').where({ user_id: userId }).update(qPayload);
+        } else {
+          await tx('user_security_questions').insert({ user_id: userId, ...qPayload });
+        }
+      }
+
       await this.audit.record(tx, {
         actorId: userId,
         action: 'AUTH_FIRST_LOGIN_PASSWORD_SET',
         entityType: 'user',
         entityId: userId,
-        newValue: { mustChangePassword: false },
+        newValue: {
+          mustChangePassword: false,
+          securityQuestionsConfigured: Boolean(securityQuestions),
+        },
         requestId,
       });
     });

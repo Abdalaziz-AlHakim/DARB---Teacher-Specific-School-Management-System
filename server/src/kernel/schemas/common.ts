@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const RoleSchema = z.enum(['admin', 'head_teacher', 'teacher', 'student']);
 export type Role = z.infer<typeof RoleSchema>;
 
-export const UserStatusSchema = z.enum(['active', 'disabled']);
+export const UserStatusSchema = z.enum(['active', 'disabled', 'retired']);
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
 export const AttendanceStatusSchema = z.enum(['Present', 'Absent', 'Late', 'Excused']);

@@ -667,7 +667,7 @@ export class AcademicService {
       const sectionId = Number(r.sectionId);
       const date = days[weekday]?.date ?? weekStart;
 
-      let attendanceStatus: 'Finished' | 'Unlogged' | 'Pending' | 'Upcoming' | undefined;
+      let attendanceStatus: 'Finished' | 'Unlogged' | 'Unrecorded' | 'Pending' | 'Upcoming' | undefined;
       let attendanceSubLabel: string | undefined;
       if (actor.role !== 'student') {
         if (recordedSet.has(`${sectionId}:${date}:${periodNo}`)) {
@@ -679,9 +679,9 @@ export class AcademicService {
           );
           if (daysOld <= 7) {
             attendanceStatus = 'Unlogged';
-            attendanceSubLabel = 'Past · Needs Log';
+            attendanceSubLabel = 'Needs Log';
           } else {
-            attendanceStatus = 'Finished';
+            attendanceStatus = 'Unrecorded';
             attendanceSubLabel = 'Closed';
           }
         } else if (date === todayISO) {

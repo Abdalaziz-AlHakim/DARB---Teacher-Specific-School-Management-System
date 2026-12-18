@@ -7,9 +7,10 @@ import { SkeletonShimmer, ErrorBanner, EmptyState } from './States';
 
 interface LeaderboardRow {
   rank: number;
-  studentId: number;
+  studentId: number | null;
   displayName: string;
-  studentCode: string;
+  studentCode: string | null;
+  isCurrentUser?: boolean;
   compositeScore: number;
   academicAvg: number;
   attendancePct: number;
@@ -27,6 +28,7 @@ interface MyStanding {
   attendancePct: number | null;
   percentile: number | null;
   pointsToNextRank: number | null;
+  gapToTop15?: number | null;
 }
 
 interface GlobalLeaderboardData {
@@ -228,6 +230,14 @@ export function LeaderboardsView() {
                       +{myStanding.pointsToNextRank.toFixed(2)} pts to next rank
                     </span>
                   )}
+                  {myStanding.rank !== null &&
+                    myStanding.rank > 15 &&
+                    myStanding.gapToTop15 !== undefined &&
+                    myStanding.gapToTop15 !== null && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-900 px-3 py-1 font-semibold text-white">
+                        +{myStanding.gapToTop15.toFixed(2)} pts to reach #15 (Top 15)
+                      </span>
+                    )}
                 </div>
               )}
             </section>
@@ -240,7 +250,7 @@ export function LeaderboardsView() {
                 const isFirst = idx === 0;
                 return (
                   <div
-                    key={top.studentId}
+                    key={`podium-${top.rank}`}
                     className={`rounded-2xl border p-5 flex flex-col justify-between gap-3 ${
                       isFirst
                         ? 'border-[#D97724] bg-amber-50/40'
@@ -258,8 +268,17 @@ export function LeaderboardsView() {
                           <span className="font-mono text-xs font-bold text-[#D97724] tabular-nums">
                             #{String(top.rank).padStart(2, '0')} {top.badgeTier}
                           </span>
-                          <h3 className="text-sm font-bold text-slate-900">{top.displayName}</h3>
-                          <p className="text-[11px] font-mono text-slate-500">{top.studentCode}</p>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            {top.displayName}
+                            {top.isCurrentUser && (
+                              <span className="rounded bg-teal-700 px-1.5 py-0.5 text-[10px] font-bold text-white ms-1.5">
+                                YOU
+                              </span>
+                            )}
+                          </h3>
+                          {top.studentCode && (
+                            <p className="text-[11px] font-mono text-slate-500">{top.studentCode}</p>
+                          )}
                         </div>
                       </div>
                       <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
@@ -303,10 +322,10 @@ export function LeaderboardsView() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {entries.map((row) => {
-                    const isMe = user?.id === row.studentId;
+                    const isMe = Boolean(row.isCurrentUser || (row.studentId !== null && user?.id === row.studentId));
                     return (
                       <tr
-                        key={row.studentId}
+                        key={`row-${row.rank}`}
                         className={isMe ? 'bg-teal-50/70 font-semibold' : 'hover:bg-slate-50'}
                       >
                         <td className="px-4 py-3 font-mono font-bold tabular-nums">
@@ -321,7 +340,9 @@ export function LeaderboardsView() {
                               YOU
                             </span>
                           )}
-                          <span className="block font-mono text-[11px] text-slate-500">{row.studentCode}</span>
+                          {row.studentCode && (
+                            <span className="block font-mono text-[11px] text-slate-500">{row.studentCode}</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 font-mono tabular-nums text-slate-800">
                           {row.academicAvg.toFixed(1)}%

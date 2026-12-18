@@ -109,7 +109,7 @@ describe('Pass 3 Verification — Multi-Role Creation, Remote Reset Handoff, Wee
     const dept1 = await db('departments').where({ id: 1 }).first();
     expect(Number(dept1.head_user_id)).toBe(headRes.json.data.id);
 
-    // Admin
+    // Admin (Single-Admin Invariant: creating a second active admin is rejected with 409)
     const admRes = await api('POST', '/api/admin/users', {
       token: admin.token,
       body: {
@@ -119,7 +119,8 @@ describe('Pass 3 Verification — Multi-Role Creation, Remote Reset Handoff, Wee
         role: 'admin',
       },
     });
-    expect(admRes.status).toBe(201);
+    expect(admRes.status).toBe(409);
+    expect(admRes.json.error.code).toBe('SINGLE_ADMIN_ENFORCED');
 
     // First-login mandatory password update flow for new_student_1
     const firstLogin = await loginAs('new_student_1', 'TempUser@2026!');

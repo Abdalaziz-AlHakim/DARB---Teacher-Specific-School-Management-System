@@ -8,6 +8,7 @@ import {
   CreateUserSchema,
   UpdateUserSchema,
   AdminResetPasswordSchema,
+  AdminHandoverSchema,
   ListUsersQuerySchema,
   ResetRequestsQuerySchema,
   CompletePasswordResetRequestSchema,
@@ -29,6 +30,32 @@ export function registerAccountsRoutes(registrar: RouteRegistrar, deps: { clock:
     handler: async (req, res) => {
       const result = await accountsService.listUsers(req.query as never);
       res.status(200).json(formatSuccess(result.items, result.meta));
+    },
+  });
+
+  registrar.register({
+    method: 'GET',
+    path: '/api/admin/users/:id',
+    roles: ['admin'],
+    middlewares: [validate({ params: UserIdParamSchema })],
+    handler: async (req, res) => {
+      const details = await accountsService.getUserDetails(Number(req.params.id));
+      res.status(200).json(formatSuccess(details));
+    },
+  });
+
+  registrar.register({
+    method: 'POST',
+    path: '/api/admin/handover',
+    roles: ['admin'],
+    middlewares: [validate({ body: AdminHandoverSchema })],
+    handler: async (req, res) => {
+      const result = await accountsService.transferAdminRoleAndRetire(
+        req.user!.userId,
+        req.body,
+        req.requestId,
+      );
+      res.status(200).json(formatSuccess(result));
     },
   });
 
@@ -93,8 +120,8 @@ export function registerAccountsRoutes(registrar: RouteRegistrar, deps: { clock:
     roles: ['admin'],
     middlewares: [validate({ query: ResetRequestsQuerySchema })],
     handler: async (req, res) => {
-      const status = (req.query as { status?: 'Pending' | 'Completed' | 'Rejected' }).status;
-      const result = await accountsService.listPasswordResetRequests(status);
+      const q = req.query as { status?: 'Pending' | 'Completed' | 'Rejected'; q?: string };
+      const result = await accountsService.listPasswordResetRequests({ status: q.status, q: q.q });
       res.status(200).json(formatSuccess(result.items, result.meta));
     },
   });

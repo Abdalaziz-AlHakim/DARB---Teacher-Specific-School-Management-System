@@ -59,6 +59,16 @@ export function HeadTeacherPortal() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [nlQuery, setNlQuery] = useState('');
+  const [nlFilter, setNlFilter] = useState<{ status?: string; ruleKey?: string; overdueOnly?: boolean } | null>(null);
+  const [nlBusy, setNlBusy] = useState(false);
+  const [trendDigest, setTrendDigest] = useState<{
+    headline: string;
+    insights: string[];
+    recommendedFocus: string;
+    fallback: boolean;
+  } | null>(null);
+  const [digestBusy, setDigestBusy] = useState(false);
 
   const [exporting, setExporting] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -133,6 +143,40 @@ export function HeadTeacherPortal() {
   function handleCancelExport() {
     exportAbortRef.current?.abort();
     setExporting(null);
+  }
+
+  async function handleTranslateFilter() {
+    if (nlQuery.trim().length < 2) return;
+    setNlBusy(true);
+    try {
+      const res = await apiRequest<{ filter: { status?: string; ruleKey?: string; overdueOnly?: boolean } }>(
+        '/api/ai/translate-filter',
+        { method: 'POST', body: { query: nlQuery.trim() } },
+      );
+      setNlFilter(res.data.filter);
+      if (res.data.filter.overdueOnly) setOverdueOnly(true);
+    } catch {
+      // ignore transient error
+    } finally {
+      setNlBusy(false);
+    }
+  }
+
+  async function handleLoadTrendDigest() {
+    setDigestBusy(true);
+    try {
+      const res = await apiRequest<{
+        headline: string;
+        insights: string[];
+        recommendedFocus: string;
+        fallback: boolean;
+      }>('/api/ai/trend-digest', { method: 'POST' });
+      setTrendDigest(res.data);
+    } catch {
+      // ignore transient error
+    } finally {
+      setDigestBusy(false);
+    }
   }
 
   return (
@@ -247,8 +291,40 @@ export function HeadTeacherPortal() {
               <DepartmentAnalyticsPanel />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-bold text-slate-900">Top 10 Support Flags</h2>
-                {bulkMsg && <p className="text-xs font-medium text-teal-800">{bulkMsg}</p>}
+                <div className="flex items-center gap-2">
+                  {bulkMsg && <p className="text-xs font-medium text-teal-800">{bulkMsg}</p>}
+                  <button
+                    type="button"
+                    disabled={digestBusy}
+                    onClick={() => void handleLoadTrendDigest()}
+                    className="rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-900 hover:bg-purple-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    {digestBusy ? 'Summarizing...' : 'Generate Aggregate Trend Digest'}
+                  </button>
+                </div>
               </div>
+
+              {trendDigest && (
+                <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-purple-950">Cohort Flagged Trend Digest (Aggregate Only · Zero PII)</p>
+                    <button
+                      type="button"
+                      onClick={() => setTrendDigest(null)}
+                      className="text-[11px] font-semibold text-purple-800 underline cursor-pointer"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                  <p className="font-semibold text-slate-900">{trendDigest.headline}</p>
+                  <ul className="list-disc ps-5 space-y-0.5 text-slate-700">
+                    {trendDigest.insights.map((ins, i) => (
+                      <li key={i}>{ins}</li>
+                    ))}
+                  </ul>
+                  <p className="text-purple-900 font-medium">Recommended Focus: {trendDigest.recommendedFocus}</p>
+                </div>
+              )}
 
               {/* Bulk Flag Dismissal Action Bar */}
               {selectedKeys.size > 0 && (
@@ -403,10 +479,69 @@ export function HeadTeacherPortal() {
                 </div>
               </div>
 
+              {/* Natural-Language Filter Bar + Deterministic Preview Chips */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={nlQuery}
+                    onChange={(e) => setNlQuery(e.target.value)}
+                    placeholder='Filter in plain English (e.g. "overdue open absence cases")...'
+                    className="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={nlBusy || nlQuery.trim().length < 2}
+                    onClick={() => void handleTranslateFilter()}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {nlBusy ? 'Translating...' : 'Apply NL Filter'}
+                  </button>
+                  {(nlFilter || overdueOnly) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNlFilter(null);
+                        setNlQuery('');
+                        setOverdueOnly(false);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                </div>
+                {nlFilter && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-semibold text-slate-500">Active deterministic filter:</span>
+                    {nlFilter.status && (
+                      <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 font-semibold text-teal-800">
+                        Status: {nlFilter.status}
+                      </span>
+                    )}
+                    {nlFilter.ruleKey && (
+                      <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-semibold text-amber-900 font-mono">
+                        Rule: {nlFilter.ruleKey}
+                      </span>
+                    )}
+                    {nlFilter.overdueOnly && (
+                      <span className="rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 font-semibold text-rose-800">
+                        Overdue Only
+                      </span>
+                    )}
+                    {!nlFilter.status && !nlFilter.ruleKey && !nlFilter.overdueOnly && (
+                      <span className="text-slate-500">No specific constraint matched — showing all open cases.</span>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {(() => {
-                const visible = overdueOnly
-                  ? dash.data.topCases.filter((c) => c.overdue)
-                  : dash.data.topCases;
+                const visible = dash.data.topCases.filter((c) => {
+                  if ((overdueOnly || nlFilter?.overdueOnly) && !c.overdue) return false;
+                  if (nlFilter?.status && c.status !== nlFilter.status) return false;
+                  return true;
+                });
                 if (visible.length === 0) {
                   return (
                     <EmptyState

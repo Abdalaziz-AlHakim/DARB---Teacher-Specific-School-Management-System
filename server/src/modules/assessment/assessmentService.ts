@@ -26,6 +26,13 @@ export class AssessmentService {
     return row;
   }
 
+  private computeGradingWindowStatus(startDate: string, dueDate: string): 'Upcoming' | 'Open for Grading' | 'Past Due' {
+    const todayISO = this.clock.todayISO();
+    if (todayISO < startDate) return 'Upcoming';
+    if (todayISO > dueDate) return 'Past Due';
+    return 'Open for Grading';
+  }
+
   private async getScopedAssessment(qbOrTx: Knex, actor: AuthActor, assessmentId: number, lock = false) {
     const scope = AccessPolicy.scopeFor(actor);
     const qb = qbOrTx('assessments as a')
@@ -36,6 +43,8 @@ export class AssessmentService {
         'a.section_id as sectionId',
         'a.title',
         'a.assessment_date as assessmentDate',
+        'a.start_date as startDate',
+        'a.due_date as dueDate',
         'a.max_score as maxScore',
         'a.published_at as publishedAt',
         'a.version',
@@ -62,6 +71,8 @@ export class AssessmentService {
         'a.section_id as sectionId',
         'a.title',
         'a.assessment_date as assessmentDate',
+        'a.start_date as startDate',
+        'a.due_date as dueDate',
         'a.max_score as maxScore',
         'a.published_at as publishedAt',
         'a.version',
@@ -73,30 +84,42 @@ export class AssessmentService {
         'a.section_id',
         'a.title',
         'a.assessment_date',
+        'a.start_date',
+        'a.due_date',
         'a.max_score',
         'a.published_at',
         'a.version',
       )
-      .orderBy('a.assessment_date', 'desc')
+      .orderBy('a.start_date', 'desc')
       .orderBy('a.id', 'desc');
 
-    return rows.map((r) => ({
-      id: Number(r.id),
-      sectionId: Number(r.sectionId),
-      title: String(r.title),
-      assessmentDate: String(r.assessmentDate),
-      maxScore: Number(r.maxScore),
-      publishedAt: r.publishedAt ? String(r.publishedAt) : null,
-      status: r.publishedAt ? 'Published' : 'Draft',
-      version: Number(r.version),
-      scoreCount: Number(r.scoreCount),
-      averageScore: r.averageScore !== null && r.averageScore !== undefined ? Number(Number(r.averageScore).toFixed(2)) : null,
-    }));
+    return rows.map((r) => {
+      const startDate = String(r.startDate ?? r.assessmentDate);
+      const dueDate = String(r.dueDate ?? startDate);
+      return {
+        id: Number(r.id),
+        sectionId: Number(r.sectionId),
+        title: String(r.title),
+        assessmentDate: String(r.assessmentDate),
+        startDate,
+        dueDate,
+        gradingWindowStatus: this.computeGradingWindowStatus(startDate, dueDate),
+        maxScore: Number(r.maxScore),
+        publishedAt: r.publishedAt ? String(r.publishedAt) : null,
+        status: r.publishedAt ? 'Published' : 'Draft',
+        version: Number(r.version),
+        scoreCount: Number(r.scoreCount),
+        averageScore: r.averageScore !== null && r.averageScore !== undefined ? Number(Number(r.averageScore).toFixed(2)) : null,
+      };
+    });
   }
 
-  async getAssessmentScores(actor: AuthActor, assessmentId: number) {
+  async getAssessmentScores(actor: AuthActor, assessmentId: number, expectedSectionId?: number) {
     const db = getDb();
     const assessment = await this.getScopedAssessment(db, actor, assessmentId);
+    if (expectedSectionId !== undefined && Number(assessment.sectionId) !== expectedSectionId) {
+      throw Errors.notFound('Assessment not found in this section');
+    }
 
     const roster = await db('enrollments as e')
       .join('users as u', 'e.student_id', 'u.id')
@@ -114,6 +137,9 @@ export class AssessmentService {
       )
       .orderBy('sp.student_code', 'asc');
 
+    const startDate = String(assessment.startDate ?? assessment.assessmentDate);
+    const dueDate = String(assessment.dueDate ?? startDate);
+
     return {
       assessment: {
         id: Number(assessment.id),
@@ -122,6 +148,9 @@ export class AssessmentService {
         subjectName: String(assessment.subjectName),
         title: String(assessment.title),
         assessmentDate: String(assessment.assessmentDate),
+        startDate,
+        dueDate,
+        gradingWindowStatus: this.computeGradingWindowStatus(startDate, dueDate),
         maxScore: Number(assessment.maxScore),
         publishedAt: assessment.publishedAt ? String(assessment.publishedAt) : null,
         status: assessment.publishedAt ? 'Published' : 'Draft',
@@ -144,13 +173,19 @@ export class AssessmentService {
     requestId: string,
   ) {
     const now = this.clock.now();
+    const startDate = String(input.startDate ?? input.assessmentDate ?? this.clock.todayISO());
+    const dueDate = String(input.dueDate ?? startDate);
+    const assessmentDate = String(input.assessmentDate ?? startDate);
+
     return withTransaction(async (tx) => {
       await this.verifyScopedSection(tx, actor, sectionId);
 
       const [id] = await tx('assessments').insert({
         section_id: sectionId,
         title: input.title,
-        assessment_date: input.assessmentDate,
+        assessment_date: assessmentDate,
+        start_date: startDate,
+        due_date: dueDate,
         max_score: input.maxScore,
         published_at: null,
         version: 1,
@@ -164,7 +199,7 @@ export class AssessmentService {
         action: 'ASSESSMENT_CREATE',
         entityType: 'assessment',
         entityId: Number(id),
-        newValue: { sectionId, ...input },
+        newValue: { sectionId, title: input.title, startDate, dueDate, maxScore: input.maxScore },
         requestId,
       });
 
@@ -172,7 +207,10 @@ export class AssessmentService {
         id: Number(id),
         sectionId,
         title: input.title,
-        assessmentDate: input.assessmentDate,
+        assessmentDate,
+        startDate,
+        dueDate,
+        gradingWindowStatus: this.computeGradingWindowStatus(startDate, dueDate),
         maxScore: input.maxScore,
         publishedAt: null,
         status: 'Draft' as const,
@@ -230,6 +268,7 @@ export class AssessmentService {
     assessmentId: number,
     input: BatchScoresPutInput,
     requestId: string,
+    expectedSectionId?: number,
   ) {
     const seen = new Set<number>();
     for (const entry of input.scores) {
@@ -242,10 +281,18 @@ export class AssessmentService {
     }
 
     const now = this.clock.now();
+    const todayISO = this.clock.todayISO();
 
     return withTransaction(async (tx) => {
       const assessment = await this.getScopedAssessment(tx, actor, assessmentId, true);
       const sectionId = Number(assessment.sectionId);
+      if (expectedSectionId !== undefined && sectionId !== expectedSectionId) {
+        throw Errors.notFound('Assessment not found in this section');
+      }
+      const startDate = String(assessment.startDate ?? assessment.assessmentDate);
+      if (todayISO < startDate) {
+        throw Errors.conflict('ASSESSMENT_NOT_STARTED', `Grading opens on ${startDate}`);
+      }
       const maxScore = Number(assessment.maxScore);
       const currentVersion = Number(assessment.version);
 
@@ -256,8 +303,12 @@ export class AssessmentService {
         );
       }
 
-      // Policy 2.3: Post-publication score edits require a mandatory audit reason
-      if (assessment.publishedAt !== null && (!input.reason || input.reason.trim().length < 5)) {
+      // Policy 2.3: Post-publication edits to already-recorded scores require a mandatory audit reason
+      const [{ existingScoreCount }] = await tx('scores')
+        .where({ assessment_id: assessmentId })
+        .count('* as existingScoreCount');
+      const hasExistingScores = Number(existingScoreCount) > 0;
+      if (assessment.publishedAt !== null && hasExistingScores && (!input.reason || input.reason.trim().length < 5)) {
         throw Errors.validation('A reason of at least 5 characters is required to edit published scores', [
           { field: 'reason', message: 'Mandatory audit reason required after publication' },
         ]);
@@ -306,6 +357,9 @@ export class AssessmentService {
           });
       }
 
+      const dueDate = String(assessment.dueDate ?? assessment.startDate ?? assessment.assessmentDate);
+      const pastDue = todayISO > dueDate;
+
       const nextVersion = currentVersion + 1;
       await tx('assessments')
         .where({ id: assessmentId })
@@ -320,6 +374,8 @@ export class AssessmentService {
           sectionId,
           updatedCount: input.scores.length,
           version: nextVersion,
+          pastDue,
+          dueDate,
         },
         reason: input.reason ?? null,
         requestId,
@@ -330,6 +386,8 @@ export class AssessmentService {
         sectionId,
         updatedCount: input.scores.length,
         version: nextVersion,
+        pastDue,
+        dueDate,
       };
     });
   }

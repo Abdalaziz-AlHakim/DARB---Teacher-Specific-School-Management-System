@@ -46,6 +46,7 @@ export interface MyStanding {
   attendancePct: number | null;
   percentile: number | null;
   pointsToNextRank: number | null;
+  gapToTop15: number | null;
 }
 
 function round2(n: number): number {
@@ -123,6 +124,7 @@ export const LeaderboardCalculator = {
         attendancePct: null,
         percentile: null,
         pointsToNextRank: null,
+        gapToTop15: null,
       };
     }
 
@@ -133,6 +135,10 @@ export const LeaderboardCalculator = {
         : 100;
     const pointsToNextRank =
       idx > 0 ? round2(Math.max(0, ranked[idx - 1].compositeScore - me.compositeScore)) : 0;
+    const gapToTop15 =
+      me.rank > 15 && ranked.length >= 15
+        ? round2(Math.max(0, ranked[14].compositeScore - me.compositeScore))
+        : 0;
 
     return {
       eligible: true,
@@ -143,6 +149,7 @@ export const LeaderboardCalculator = {
       attendancePct: me.attendancePct,
       percentile,
       pointsToNextRank,
+      gapToTop15,
     };
   },
 };

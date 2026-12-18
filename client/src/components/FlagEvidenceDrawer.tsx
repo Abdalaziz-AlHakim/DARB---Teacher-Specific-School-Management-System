@@ -43,6 +43,7 @@ export function FlagEvidenceDrawer({
   const prefersReduced = useReducedMotion();
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSteps, setAiSteps] = useState<string[] | null>(null);
+  const [aiTalkingPoints, setAiTalkingPoints] = useState<string[]>([]);
   const [aiFallback, setAiFallback] = useState(false);
 
   const [dismissReason, setDismissReason] = useState('');
@@ -62,6 +63,7 @@ export function FlagEvidenceDrawer({
       const res = await apiRequest<{
         fallback: boolean;
         suggestedSteps: string[];
+        parentTalkingPoints?: string[];
       }>('/api/ai/draft-action-plan', {
         method: 'POST',
         body: {
@@ -71,6 +73,7 @@ export function FlagEvidenceDrawer({
         },
       });
       setAiSteps(res.data.suggestedSteps);
+      setAiTalkingPoints(res.data.parentTalkingPoints ?? []);
       setAiFallback(res.data.fallback);
       if (!caseNextAction && res.data.suggestedSteps[0]) {
         setCaseNextAction(res.data.suggestedSteps[0]);
@@ -313,6 +316,27 @@ export function FlagEvidenceDrawer({
                             <li key={idx}>{step}</li>
                           ))}
                         </ul>
+                        {aiTalkingPoints.length > 0 && (
+                          <div className="pt-2.5 mt-2 border-t border-teal-200/80 space-y-1.5">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-teal-900">
+                              Parent / Guardian Talking Points (Editable · PII-Stripped)
+                            </p>
+                            {aiTalkingPoints.map((pt, idx) => (
+                              <textarea
+                                key={idx}
+                                rows={2}
+                                aria-label={`Parent talking point ${idx + 1}`}
+                                value={pt}
+                                onChange={(e) => {
+                                  const next = [...aiTalkingPoints];
+                                  next[idx] = e.target.value;
+                                  setAiTalkingPoints(next);
+                                }}
+                                className="w-full rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

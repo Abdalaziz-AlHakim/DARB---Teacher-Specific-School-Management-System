@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyRound,
   ShieldAlert,
@@ -10,6 +10,11 @@ import {
   Copy,
   Check,
   X,
+  Search,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
+  ShieldCheck,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -19,6 +24,8 @@ import { SkeletonShimmer, ErrorBanner, EmptyState } from '../components/States';
 import { WeeklyTimetableGrid } from '../components/WeeklyTimetableGrid';
 import { LeaderboardsView } from '../components/LeaderboardsView';
 import { SchoolAnalyticsPanel } from '../components/AnalyticsCharts';
+import { AdminUserDetailsDrawer } from '../components/AdminUserDetailsDrawer';
+import { AdminHandoverModal } from '../components/AdminHandoverModal';
 import {
   EscalationBannerAndDrawer,
   type EscalationAlertItem,
@@ -62,7 +69,8 @@ interface AdminUserRow {
   username: string;
   displayName: string;
   role: string;
-  status: 'active' | 'disabled';
+  status: 'active' | 'disabled' | 'retired';
+  permanentlyDisabled?: boolean;
   departmentName: string | null;
   studentCode: string | null;
 }
@@ -82,12 +90,19 @@ interface SectionRow {
 
 interface ResetRequestRow {
   id: number;
+  requestCode: string | null;
   userId: number | null;
   requestedUsername: string;
   userDisplayName: string | null;
   userRole: string | null;
+  studentCode: string | null;
+  departmentName: string | null;
   contactNote: string;
   status: 'Pending' | 'Completed' | 'Rejected';
+  verificationStatus: 'verified' | 'unverified';
+  verifiedAt: string | null;
+  expiresAt?: string;
+  isExpired?: boolean;
   createdAt: string;
 }
 
@@ -110,9 +125,25 @@ interface HandoffCard {
 }
 
 export function AdminPortal() {
-  const { user: currentAdmin } = useAuth();
+  const { user: currentAdmin, logout } = useAuth();
   const [tab, setTab] = useState('overview');
   const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const USER_PAGE_SIZE = 25;
+
+  const [detailsUserId, setDetailsUserId] = useState<number | null>(null);
+  const [handoverOpen, setHandoverOpen] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setUserPage(1);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
 
   // Direct password reset modal
   const [resetTarget, setResetTarget] = useState<AdminUserRow | null>(null);
@@ -120,9 +151,9 @@ export function AdminPortal() {
   const [resetReason, setResetReason] = useState('');
   const [modalMsg, setModalMsg] = useState<string | null>(null);
 
-  // Create User modal
+  // Create User modal (single-admin enforced: non-admin roles only)
   const [createOpen, setCreateOpen] = useState(false);
-  const [createRole, setCreateRole] = useState<'student' | 'teacher' | 'head_teacher' | 'admin'>('student');
+  const [createRole, setCreateRole] = useState<'student' | 'teacher' | 'head_teacher'>('student');
   const [createUsername, setCreateUsername] = useState('');
   const [createDisplayName, setCreateDisplayName] = useState('');
   const [createTempPass, setCreateTempPass] = useState('');
@@ -139,18 +170,38 @@ export function AdminPortal() {
   const [ticketError, setTicketError] = useState<string | null>(null);
   const [handoffCard, setHandoffCard] = useState<HandoffCard | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedReqCode, setCopiedReqCode] = useState<string | null>(null);
+  const [resetSearch, setResetSearch] = useState('');
+  const [resetStatusFilter, setResetStatusFilter] = useState('');
 
   const dash = useQuery<AdminDashboardData>(
     async (signal) => (await apiRequest<AdminDashboardData>('/api/dashboard/school', { signal })).data,
     [],
   );
 
-  const users = useQuery<AdminUserRow[]>(
+  const users = useQuery<{
+    items: AdminUserRow[];
+    meta: { page: number; pageSize: number; totalCount: number; totalPages: number };
+  }>(
     async (signal) => {
-      const qs = roleFilter ? `?role=${roleFilter}&pageSize=50` : '?pageSize=50';
-      return (await apiRequest<AdminUserRow[]>(`/api/admin/users${qs}`, { signal })).data;
+      const params = new URLSearchParams();
+      params.set('page', String(userPage));
+      params.set('pageSize', String(USER_PAGE_SIZE));
+      if (roleFilter) params.set('role', roleFilter);
+      if (statusFilter) params.set('status', statusFilter);
+      if (debouncedSearch) params.set('q', debouncedSearch);
+      const res = await apiRequest<AdminUserRow[]>(`/api/admin/users?${params.toString()}`, { signal });
+      return {
+        items: res.data,
+        meta: {
+          page: Number(res.meta?.page ?? userPage),
+          pageSize: Number(res.meta?.pageSize ?? USER_PAGE_SIZE),
+          totalCount: Number(res.meta?.totalCount ?? res.meta?.total ?? res.data.length),
+          totalPages: Number(res.meta?.totalPages ?? 1),
+        },
+      };
     },
-    [roleFilter],
+    [userPage, roleFilter, statusFilter, debouncedSearch],
   );
 
   const departments = useQuery<DepartmentRow[]>(
@@ -165,13 +216,17 @@ export function AdminPortal() {
 
   const resetRequests = useQuery<{ items: ResetRequestRow[]; pendingCount: number }>(
     async (signal) => {
-      const res = await apiRequest<ResetRequestRow[]>('/api/admin/password-reset-requests', { signal });
+      const params = new URLSearchParams();
+      if (resetStatusFilter) params.set('status', resetStatusFilter);
+      if (resetSearch.trim()) params.set('q', resetSearch.trim());
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const res = await apiRequest<ResetRequestRow[]>(`/api/admin/password-reset-requests${qs}`, { signal });
       return {
         items: res.data,
         pendingCount: Number(res.meta?.pendingCount ?? 0),
       };
     },
-    [tab],
+    [tab, resetStatusFilter, resetSearch],
   );
 
   const auditLogs = useQuery<AuditLogRow[]>(
@@ -421,12 +476,26 @@ export function AdminPortal() {
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Users className="h-5 w-5 text-slate-800" strokeWidth={1.75} /> Accounts &amp; Credential Custody
               </h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    aria-label="Search users"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="Search name, username, code..."
+                    className="rounded-lg border border-slate-300 bg-white ps-8 pe-3 py-1.5 text-xs w-52"
+                  />
+                </div>
                 <select
                   aria-label="Filter by role"
                   value={roleFilter}
-                  onChange={(e) => setRoleFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+                  onChange={(e) => {
+                    setRoleFilter(e.target.value);
+                    setUserPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
                 >
                   <option value="">All Roles</option>
                   <option value="admin">Admin</option>
@@ -434,97 +503,172 @@ export function AdminPortal() {
                   <option value="teacher">Teacher</option>
                   <option value="student">Student</option>
                 </select>
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setUserPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="disabled">Disabled</option>
+                  <option value="retired">Retired</option>
+                </select>
                 <button
                   type="button"
                   onClick={() => {
                     setCreateOpen(true);
                     setCreateMsg(null);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
                 >
                   <UserPlus className="h-4 w-4" /> Create User
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHandoverOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                >
+                  <ShieldAlert className="h-4 w-4" /> Transfer Admin Role &amp; Retire
                 </button>
               </div>
             </div>
 
             {users.status === 'loading' && <SkeletonShimmer rows={5} />}
             {users.status === 'error' && <ErrorBanner error={users.error} onRetry={users.refetch} />}
-            {users.status === 'success' && users.data.length === 0 && (
-              <EmptyState title="No users found" description="Try clearing the role filter." />
+            {users.status === 'success' && users.data.items.length === 0 && (
+              <EmptyState title="No users found" description="Try adjusting your search or filter criteria." />
             )}
-            {users.status === 'success' && users.data.length > 0 && (
-              <div className="rounded-2xl border border-slate-300 bg-white overflow-x-auto">
-                <table className="w-full text-xs text-start">
-                  <thead className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
-                    <tr>
-                      <th className="px-4 py-3 text-start">User</th>
-                      <th className="px-4 py-3 text-start">Role</th>
-                      <th className="px-4 py-3 text-start">Scope / Code</th>
-                      <th className="px-4 py-3 text-start">Status</th>
-                      <th className="px-4 py-3 text-end">Admin Controls</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {users.data.map((u) => {
-                      const isSelf = currentAdmin?.id === u.id;
-                      return (
-                        <tr key={u.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3">
-                            <p className="font-semibold text-slate-900">
-                              {u.displayName}{' '}
-                              {isSelf && (
-                                <span className="ms-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
-                                  YOU
-                                </span>
-                              )}
-                            </p>
-                            <p className="font-mono text-slate-500">{u.username}</p>
-                          </td>
-                          <td className="px-4 py-3 font-mono text-slate-700">{u.role}</td>
-                          <td className="px-4 py-3 text-slate-600 tabular-nums">
-                            {u.departmentName ?? u.studentCode ?? 'School-wide'}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                                u.status === 'active'
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-rose-50 text-rose-800 border border-rose-200'
-                              }`}
-                            >
-                              {u.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-end space-x-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setResetTarget(u);
-                                setModalMsg(null);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100"
-                            >
-                              <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} /> Reset Password
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSelf && u.status === 'active'}
-                              title={
-                                isSelf && u.status === 'active'
-                                  ? 'You cannot disable your own active account'
-                                  : undefined
-                              }
-                              onClick={() => void handleToggleStatus(u)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed"
-                            >
-                              {u.status === 'active' ? 'Disable Account' : 'Enable Account'}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            {users.status === 'success' && users.data.items.length > 0 && (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-slate-300 bg-white overflow-x-auto">
+                  <table className="w-full text-xs text-start">
+                    <thead className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
+                      <tr>
+                        <th className="px-3 py-3 text-start w-12">#</th>
+                        <th className="px-4 py-3 text-start">User</th>
+                        <th className="px-4 py-3 text-start">Role</th>
+                        <th className="px-4 py-3 text-start">Scope / Code</th>
+                        <th className="px-4 py-3 text-start">Status</th>
+                        <th className="px-4 py-3 text-end">Admin Controls</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {users.data.items.map((u, idx) => {
+                        const rowNumber = (users.data.meta.page - 1) * users.data.meta.pageSize + idx + 1;
+                        const isSelf = currentAdmin?.id === u.id;
+                        const isRetired = u.status === 'retired' || Boolean(u.permanentlyDisabled);
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-3 font-mono text-slate-400 tabular-nums">{rowNumber}</td>
+                            <td className="px-4 py-3">
+                              <p className="font-semibold text-slate-900">
+                                {u.displayName}{' '}
+                                {isSelf && (
+                                  <span className="ms-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                                    YOU
+                                  </span>
+                                )}
+                              </p>
+                              <p className="font-mono text-slate-500">{u.username}</p>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-700">{u.role}</td>
+                            <td className="px-4 py-3 text-slate-600 tabular-nums">
+                              {u.departmentName ?? u.studentCode ?? 'School-wide'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 font-semibold capitalize ${
+                                  u.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    : u.status === 'retired'
+                                    ? 'bg-slate-200 text-slate-800 border border-slate-300'
+                                    : 'bg-rose-50 text-rose-800 border border-rose-200'
+                                }`}
+                              >
+                                {u.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-end space-x-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setDetailsUserId(u.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" strokeWidth={1.75} /> View Details
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRetired}
+                                onClick={() => {
+                                  setResetTarget(u);
+                                  setModalMsg(null);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} /> Reset Password
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isRetired || (isSelf && u.status === 'active')}
+                                title={
+                                  isRetired
+                                    ? 'Retired administrators are permanently disabled'
+                                    : isSelf && u.status === 'active'
+                                    ? 'You cannot disable your own active account'
+                                    : undefined
+                                }
+                                onClick={() => void handleToggleStatus(u)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                {isRetired ? 'Retired' : u.status === 'active' ? 'Disable Account' : 'Enable Account'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                  <p className="text-slate-600 tabular-nums">
+                    Showing{' '}
+                    <strong>{(users.data.meta.page - 1) * users.data.meta.pageSize + 1}</strong>–
+                    <strong>
+                      {Math.min(
+                        users.data.meta.page * users.data.meta.pageSize,
+                        users.data.meta.totalCount,
+                      )}
+                    </strong>{' '}
+                    of <strong>{users.data.meta.totalCount}</strong> users
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={users.data.meta.page <= 1}
+                      onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" /> Previous
+                    </button>
+                    <span className="font-mono text-slate-700 tabular-nums">
+                      Page {users.data.meta.page} / {users.data.meta.totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={users.data.meta.page >= users.data.meta.totalPages}
+                      onClick={() => setUserPage((p) => Math.min(users.data.meta.totalPages, p + 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 cursor-pointer"
+                    >
+                      Next <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </section>
@@ -532,10 +676,36 @@ export function AdminPortal() {
 
         {tab === 'resets' && (
           <section className="space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Inbox className="h-5 w-5 text-teal-700" strokeWidth={1.75} />
-              Remote Password Reset Requests
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Inbox className="h-5 w-5 text-teal-700" strokeWidth={1.75} />
+                Remote Password Reset Requests
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    aria-label="Search reset requests by code or username"
+                    value={resetSearch}
+                    onChange={(e) => setResetSearch(e.target.value)}
+                    placeholder="Search RST-2026-XXXX, user..."
+                    className="rounded-lg border border-slate-300 bg-white ps-8 pe-3 py-1.5 text-xs w-56 font-mono"
+                  />
+                </div>
+                <select
+                  aria-label="Filter reset requests by status"
+                  value={resetStatusFilter}
+                  onChange={(e) => setResetStatusFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Rejected">Rejected</option>
+                </select>
+              </div>
+            </div>
             {resetRequests.status === 'loading' && <SkeletonShimmer rows={4} />}
             {resetRequests.status === 'error' && (
               <ErrorBanner error={resetRequests.error} onRetry={resetRequests.refetch} />
@@ -543,56 +713,117 @@ export function AdminPortal() {
             {resetRequests.status === 'success' && resetRequests.data.items.length === 0 && (
               <EmptyState
                 title="No password reset requests"
-                description="Users who submit a forgot-password request on the login screen appear here."
+                description="No matching password reset requests were found."
               />
             )}
             {resetRequests.status === 'success' && resetRequests.data.items.length > 0 && (
               <div className="rounded-2xl border border-slate-300 bg-white divide-y divide-slate-100">
-                {resetRequests.data.items.map((req) => (
-                  <div key={req.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {req.requestedUsername}{' '}
-                        {req.userDisplayName ? (
-                          <span className="text-xs font-normal text-slate-500">
-                            ({req.userDisplayName} · {req.userRole})
+                {resetRequests.data.items.map((req) => {
+                  const expired = Boolean(req.isExpired);
+                  return (
+                    <div key={req.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {req.requestCode && (
+                            <>
+                              <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                                {req.requestCode}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(req.requestCode!);
+                                  setCopiedReqCode(req.requestCode!);
+                                  setTimeout(() => setCopiedReqCode(null), 1800);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                              >
+                                {copiedReqCode === req.requestCode ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {copiedReqCode === req.requestCode ? 'Copied' : 'Copy Code'}
+                              </button>
+                            </>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                              expired
+                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                : req.status === 'Completed'
+                                ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                : req.verificationStatus === 'verified'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {expired
+                              ? 'Expired (24h TTL)'
+                              : req.status === 'Completed'
+                              ? 'Completed (Used)'
+                              : req.verificationStatus === 'verified'
+                              ? 'Verified — Active (2/2 Qs)'
+                              : 'Unverified Request'}
                           </span>
-                        ) : (
-                          <span className="text-xs font-semibold text-rose-700">(Unknown username)</span>
-                        )}
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5">Note: {req.contactNote}</p>
-                      <p className="text-[11px] font-mono text-slate-400 mt-0.5 tabular-nums">{req.createdAt}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          req.status === 'Pending'
-                            ? 'bg-amber-100 text-amber-900'
-                            : req.status === 'Completed'
-                            ? 'bg-emerald-50 text-emerald-800'
-                            : 'bg-rose-50 text-rose-800'
-                        }`}
-                      >
-                        {req.status}
-                      </span>
-                      {req.status === 'Pending' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTicketTarget(req);
-                            setHandoffCard(null);
-                            setTicketError(null);
-                            setTicketTempPass('');
-                          }}
-                          className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                        </div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {req.requestedUsername}{' '}
+                          {req.userDisplayName ? (
+                            <span className="text-xs font-normal text-slate-500">
+                              ({req.userDisplayName} · {req.userRole}
+                              {req.studentCode
+                                ? ` · ${req.studentCode}`
+                                : req.departmentName
+                                ? ` · ${req.departmentName}`
+                                : ''}
+                              )
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-rose-700">(Unknown username)</span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-600">Note: {req.contactNote}</p>
+                        <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                          Created: {req.createdAt}
+                          {req.expiresAt && req.status === 'Pending'
+                            ? ` · Expires: ${req.expiresAt.slice(0, 16).replace('T', ' ')}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            expired
+                              ? 'bg-rose-100 text-rose-800'
+                              : req.status === 'Pending'
+                              ? 'bg-amber-100 text-amber-900'
+                              : req.status === 'Completed'
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-rose-50 text-rose-800'
+                          }`}
                         >
-                          Reset &amp; Generate Handoff Slip
-                        </button>
-                      )}
+                          {expired ? 'Expired' : req.status}
+                        </span>
+                        {req.status === 'Pending' && !expired && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTicketTarget(req);
+                              setHandoffCard(null);
+                              setTicketError(null);
+                              setTicketTempPass('');
+                            }}
+                            className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
+                          >
+                            Reset &amp; Generate Handoff Slip
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -675,7 +906,6 @@ export function AdminPortal() {
                   <option value="student">Student</option>
                   <option value="teacher">Teacher</option>
                   <option value="head_teacher">Head Teacher</option>
-                  <option value="admin">School Admin</option>
                 </select>
               </div>
               <div>
@@ -941,6 +1171,19 @@ export function AdminPortal() {
           </div>
         </div>
       )}
+      <AdminUserDetailsDrawer
+        userId={detailsUserId}
+        onClose={() => setDetailsUserId(null)}
+      />
+
+      <AdminHandoverModal
+        open={handoverOpen}
+        onClose={() => setHandoverOpen(false)}
+        onSignOutAfterHandover={() => {
+          setHandoverOpen(false);
+          void logout();
+        }}
+      />
     </AppShell>
   );
 }

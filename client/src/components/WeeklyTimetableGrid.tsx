@@ -17,7 +17,7 @@ export interface WeeklySlot {
   departmentName: string;
   teacherName: string;
   enrolledCount: number;
-  attendanceStatus?: 'Finished' | 'Unlogged' | 'Pending' | 'Upcoming';
+  attendanceStatus?: 'Finished' | 'Unlogged' | 'Unrecorded' | 'Pending' | 'Upcoming';
   attendanceSubLabel?: string;
 }
 
@@ -44,6 +44,7 @@ function shiftWeekISO(isoDate: string, deltaWeeks: number): string {
 const STATUS_STYLE: Record<string, { cls: string; prefix: string }> = {
   Finished: { cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', prefix: '✓ ' },
   Unlogged: { cls: 'bg-rose-50 text-rose-800 border-rose-200', prefix: '! ' },
+  Unrecorded: { cls: 'bg-slate-700 text-white border-slate-600', prefix: '— ' },
   Pending: { cls: 'bg-amber-50 text-amber-800 border-amber-200', prefix: '' },
   Upcoming: { cls: 'bg-slate-100 text-slate-700 border-slate-200', prefix: '' },
 };

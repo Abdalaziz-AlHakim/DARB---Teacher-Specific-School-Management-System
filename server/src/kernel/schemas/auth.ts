@@ -74,10 +74,12 @@ export type AdminResetPasswordInput = z.infer<typeof AdminResetPasswordSchema>;
 export const ListUsersQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(50).default(20),
+    pageSize: z.coerce.number().int().min(1).max(50).default(25),
     role: RoleSchema.optional(),
     status: UserStatusSchema.optional(),
     search: z.string().trim().max(100).optional(),
+    q: z.string().trim().max(100).optional(),
+    sort: z.enum(['newest', 'id_asc', 'username']).optional().default('newest'),
   })
   .strict();
 
@@ -119,17 +121,100 @@ export const CompletePasswordResetRequestSchema = z
   });
 export type CompletePasswordResetRequestInput = z.infer<typeof CompletePasswordResetRequestSchema>;
 
+export const SecurityQuestionsPayloadSchema = z
+  .object({
+    mcqQuestion: z.string().trim().min(5, 'MCQ question must be at least 5 characters').max(255),
+    mcqOptions: z
+      .array(z.string().trim().min(1, 'Option cannot be empty').max(120))
+      .length(4, 'Exactly 4 MCQ options are required'),
+    mcqAnswer: z.string().trim().min(1, 'Select the correct MCQ option').max(120),
+    tfQuestion: z.string().trim().min(5, 'True/False statement must be at least 5 characters').max(255),
+    tfAnswer: z.enum(['true', 'false']),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const normalizedOpts = val.mcqOptions.map((o) => o.trim().toLowerCase());
+    if (!normalizedOpts.includes(val.mcqAnswer.trim().toLowerCase())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mcqAnswer'],
+        message: 'MCQ answer must match one of the 4 provided options',
+      });
+    }
+  });
+export type SecurityQuestionsPayload = z.infer<typeof SecurityQuestionsPayloadSchema>;
+
+export const UpdateSecurityQuestionsSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required').max(128),
+    mcqQuestion: z.string().trim().min(5).max(255),
+    mcqOptions: z.array(z.string().trim().min(1).max(120)).length(4),
+    mcqAnswer: z.string().trim().min(1).max(120),
+    tfQuestion: z.string().trim().min(5).max(255),
+    tfAnswer: z.enum(['true', 'false']),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const normalizedOpts = val.mcqOptions.map((o) => o.trim().toLowerCase());
+    if (!normalizedOpts.includes(val.mcqAnswer.trim().toLowerCase())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mcqAnswer'],
+        message: 'MCQ answer must match one of the 4 provided options',
+      });
+    }
+  });
+export type UpdateSecurityQuestionsInput = z.infer<typeof UpdateSecurityQuestionsSchema>;
+
+export const PasswordResetLookupSchema = z
+  .object({
+    username: z.string().trim().min(2, 'Username is required').max(64),
+    studentCode: z.string().trim().max(32).optional(),
+  })
+  .strict();
+export type PasswordResetLookupInput = z.infer<typeof PasswordResetLookupSchema>;
+
+export const PasswordResetVerifySchema = z
+  .object({
+    username: z.string().trim().min(2, 'Username is required').max(64),
+    studentCode: z.string().trim().max(32).optional(),
+    mcqAnswer: z.string().trim().min(1, 'Please select an answer for Question 1').max(120),
+    tfAnswer: z.enum(['true', 'false']),
+  })
+  .strict();
+export type PasswordResetVerifyInput = z.infer<typeof PasswordResetVerifySchema>;
+
 export const CompleteFirstLoginPasswordSchema = z
   .object({
     currentPassword: z.string().min(1, 'Current temporary password is required').max(128),
     newPassword: z.string().min(8, 'New private password must be at least 8 characters').max(128),
+    securityQuestions: SecurityQuestionsPayloadSchema.optional(),
   })
   .strict();
 export type CompleteFirstLoginPasswordInput = z.infer<typeof CompleteFirstLoginPasswordSchema>;
 
+export const AdminHandoverSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Your current password is required').max(128),
+    successorUsername: z
+      .string()
+      .trim()
+      .min(3)
+      .max(64)
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, ., _, -'),
+    successorDisplayName: z.string().trim().min(2).max(120),
+    temporaryPassword: z.string().min(8, 'Temporary password must be at least 8 characters').max(128),
+    confirmRetire: z.literal(true, {
+      errorMap: () => ({ message: 'You must confirm that your current Admin account will be permanently retired' }),
+    }),
+  })
+  .strict();
+export type AdminHandoverInput = z.infer<typeof AdminHandoverSchema>;
+
 export const ResetRequestsQuerySchema = z
   .object({
     status: z.enum(['Pending', 'Completed', 'Rejected']).optional(),
+    q: z.string().trim().max(100).optional(),
   })
   .strict();
 

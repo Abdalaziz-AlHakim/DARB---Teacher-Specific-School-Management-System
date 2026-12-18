@@ -23,13 +23,12 @@ export interface LLMGateway {
   ): Promise<LLMCompletionResult>;
 }
 
-const FALLBACK_GROQ_MODEL = 'openai/gpt-oss-120b';
-
 /**
  * DD-17: Bounded Groq / OpenAI-compatible LLM client with:
+ * - Env-configured primary & fallback models (zero hardcoded legacy model IDs)
  * - Normalized base URL (trailing slashes stripped)
  * - Automatic JSON keyword safety for Groq response_format
- * - Single fallback retry to llama-3.1-8b-instant on 400/404
+ * - Single fallback retry on 400/404
  * - Structured error logging (never logging the API key)
  */
 export class HttpLLMClient implements LLMGateway {
@@ -145,9 +144,10 @@ export class HttpLLMClient implements LLMGateway {
     }
 
     // Retry once if primary model returned 400 (e.g. json_validate_failed on reasoning model) or 404
+    const fallbackModel = cfg.LLM_FALLBACK_MODEL;
     if (firstAttempt.status === 400 || firstAttempt.status === 404) {
-      const retryModel = firstAttempt.status === 404 && primaryModel !== FALLBACK_GROQ_MODEL
-        ? FALLBACK_GROQ_MODEL
+      const retryModel = firstAttempt.status === 404 && primaryModel !== fallbackModel
+        ? fallbackModel
         : primaryModel;
       // On 400, relax response_format so our defensive JSON parser handles the output reliably
       const retryJsonMode = firstAttempt.status === 400 ? false : jsonMode;

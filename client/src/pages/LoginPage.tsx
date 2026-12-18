@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { LoginSchema, type LoginInput } from '@shared/auth';
-import { Lock, LogIn, Moon, Sun, Accessibility, HelpCircle, X, Eye, EyeOff } from 'lucide-react';
+import { Lock, LogIn, Moon, Sun, Accessibility, HelpCircle, X, Eye, EyeOff, Copy, Check, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { apiRequest, ApiError } from '../api/client';
 import { useThemeAccessibility } from '../context/ThemeAccessibilityContext';
@@ -22,12 +22,38 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [a11yOpen, setA11yOpen] = useState(false);
 
-  // Remote password reset request modal state
+  // 2-Step Remote Password Reset Modal state
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetStep, setResetStep] = useState<'lookup' | 'verify' | 'done'>('lookup');
   const [resetUsername, setResetUsername] = useState('');
-  const [resetNote, setResetNote] = useState('');
+  const [resetStudentCode, setResetStudentCode] = useState('');
+  const [resetQuestions, setResetQuestions] = useState<{
+    username: string;
+    mcqQuestion: string;
+    mcqOptions: string[];
+    tfQuestion: string;
+  } | null>(null);
+  const [resetMcqAnswer, setResetMcqAnswer] = useState('');
+  const [resetTfAnswer, setResetTfAnswer] = useState<'true' | 'false'>('true');
+  const [resetRequestCode, setResetRequestCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [resetFeedback, setResetFeedback] = useState<string | null>(null);
+
+  function closeResetModal() {
+    setResetOpen(false);
+    setResetStep('lookup');
+    setResetUsername('');
+    setResetStudentCode('');
+    setResetQuestions(null);
+    setResetMcqAnswer('');
+    setResetTfAnswer('true');
+    setResetRequestCode(null);
+    setCopiedCode(false);
+    setResetError(null);
+    setResetFeedback(null);
+  }
 
   const {
     register,
@@ -53,24 +79,79 @@ export function LoginPage() {
     }
   };
 
-  async function handleResetRequestSubmit() {
-    if (resetUsername.trim().length < 2 || resetNote.trim().length < 3) {
-      setResetFeedback('Please enter both your username and a verification note (e.g. student code or phone).');
+  async function handleResetLookup() {
+    if (resetUsername.trim().length < 2) {
+      setResetError('Please enter your username.');
       return;
     }
     setResetBusy(true);
+    setResetError(null);
     setResetFeedback(null);
     try {
-      const res = await apiRequest<{ message: string }>('/api/auth/password-reset-requests', {
+      const res = await apiRequest<{
+        configured: boolean;
+        message?: string;
+        username?: string;
+        mcqQuestion?: string;
+        mcqOptions?: string[];
+        tfQuestion?: string;
+      }>('/api/auth/password-reset/lookup', {
         method: 'POST',
-        body: { username: resetUsername.trim(), verificationNote: resetNote.trim() },
+        body: {
+          username: resetUsername.trim(),
+          ...(resetStudentCode.trim() ? { studentCode: resetStudentCode.trim() } : {}),
+        },
         skipAuthRetry: true,
       });
-      setResetFeedback(res.data.message);
-      setResetUsername('');
-      setResetNote('');
+      if (!res.data.configured) {
+        setResetError(
+          res.data.message ??
+            'Security questions are not configured for this account. Please contact the School Admin in person.',
+        );
+        return;
+      }
+      setResetQuestions({
+        username: res.data.username!,
+        mcqQuestion: res.data.mcqQuestion!,
+        mcqOptions: res.data.mcqOptions ?? [],
+        tfQuestion: res.data.tfQuestion!,
+      });
+      setResetMcqAnswer(res.data.mcqOptions?.[0] ?? '');
+      setResetTfAnswer('true');
+      setResetStep('verify');
     } catch (err) {
-      setResetFeedback(err instanceof ApiError ? err.message : 'Unable to submit request right now.');
+      setResetError(err instanceof ApiError ? err.message : 'Unable to verify account right now.');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleResetVerify() {
+    if (!resetQuestions || !resetMcqAnswer) {
+      setResetError('Please answer both security questions.');
+      return;
+    }
+    setResetBusy(true);
+    setResetError(null);
+    try {
+      const res = await apiRequest<{ requestCode: string; message: string }>(
+        '/api/auth/password-reset/verify',
+        {
+          method: 'POST',
+          body: {
+            username: resetQuestions.username,
+            ...(resetStudentCode.trim() ? { studentCode: resetStudentCode.trim() } : {}),
+            mcqAnswer: resetMcqAnswer,
+            tfAnswer: resetTfAnswer,
+          },
+          skipAuthRetry: true,
+        },
+      );
+      setResetRequestCode(res.data.requestCode);
+      setResetFeedback(res.data.message);
+      setResetStep('done');
+    } catch (err) {
+      setResetError(err instanceof ApiError ? err.message : 'Verification failed.');
     } finally {
       setResetBusy(false);
     }
@@ -272,7 +353,7 @@ export function LoginPage() {
         <div />
       </section>
 
-      {/* Remote Password Reset Request Modal */}
+      {/* 2-Step Remote Password Reset Request Modal */}
       {resetOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
@@ -283,71 +364,182 @@ export function LoginPage() {
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 id="reset-req-title" className="text-base font-bold text-slate-900">
-                  Request Admin Password Reset
+                <h2 id="reset-req-title" className="text-base font-bold text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="h-5 w-5 text-teal-700" />
+                  Verified Password Reset Request
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  The School Administrator will verify your details and provide a one-time temporary password.
+                  {resetStep === 'lookup'
+                    ? 'Step 1 of 2: Enter your username to load your 2 security questions.'
+                    : resetStep === 'verify'
+                    ? 'Step 2 of 2: Answer both security questions to generate your Admin verification code.'
+                    : 'Identity verified! Share your unique reference code with the School Admin.'}
                 </p>
               </div>
               <button
                 type="button"
                 aria-label="Close dialog"
-                onClick={() => setResetOpen(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                onClick={closeResetModal}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {resetFeedback && (
-              <div role="status" className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-900">
-                {resetFeedback}
+            {resetError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                {resetError}
               </div>
             )}
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
-                <input
-                  type="text"
-                  value={resetUsername}
-                  onChange={(e) => setResetUsername(e.target.value)}
-                  placeholder="e.g. student_001"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
+            {resetStep === 'lookup' && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+                  <input
+                    type="text"
+                    value={resetUsername}
+                    onChange={(e) => setResetUsername(e.target.value)}
+                    placeholder="e.g. student_001 or teacher_01"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Student Code <span className="text-slate-400 font-normal">(optional, for students)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={resetStudentCode}
+                    onChange={(e) => setResetStudentCode(e.target.value)}
+                    placeholder="e.g. STU-2026-001"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeResetModal}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resetBusy}
+                    onClick={() => void handleResetLookup()}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {resetBusy ? 'Looking up...' : 'Continue to Questions'}
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Verification Note (Student Code / Class / Phone)
-                </label>
-                <textarea
-                  rows={2}
-                  value={resetNote}
-                  onChange={(e) => setResetNote(e.target.value)}
-                  placeholder="e.g. STU-2026-001, Grade 10-A, call parent on 010..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
+            )}
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setResetOpen(false)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                disabled={resetBusy}
-                onClick={() => void handleResetRequestSubmit()}
-                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-              >
-                {resetBusy ? 'Sending...' : 'Send Request to Admin'}
-              </button>
-            </div>
+            {resetStep === 'verify' && resetQuestions && (
+              <div className="space-y-4 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                  <p className="font-bold text-slate-900">1. {resetQuestions.mcqQuestion}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {resetQuestions.mcqOptions.map((opt) => (
+                      <label
+                        key={opt}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 cursor-pointer ${
+                          resetMcqAnswer === opt
+                            ? 'border-teal-700 bg-teal-50 text-teal-900 font-semibold'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="reset-mcq"
+                          checked={resetMcqAnswer === opt}
+                          onChange={() => setResetMcqAnswer(opt)}
+                          className="accent-teal-700"
+                        />
+                        {opt}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                  <p className="font-bold text-slate-900">2. True or False: {resetQuestions.tfQuestion}</p>
+                  <div className="flex gap-3">
+                    {(['true', 'false'] as const).map((val) => (
+                      <label
+                        key={val}
+                        className={`flex-1 flex items-center justify-center gap-2 rounded-lg border px-3 py-2 cursor-pointer font-semibold ${
+                          resetTfAnswer === val
+                            ? 'border-teal-700 bg-teal-50 text-teal-900'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="reset-tf"
+                          checked={resetTfAnswer === val}
+                          onChange={() => setResetTfAnswer(val)}
+                          className="accent-teal-700"
+                        />
+                        {val === 'true' ? 'True' : 'False'}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetStep('lookup');
+                      setResetError(null);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resetBusy}
+                    onClick={() => void handleResetVerify()}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {resetBusy ? 'Verifying...' : 'Verify & Submit Request'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {resetStep === 'done' && resetRequestCode && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center space-y-2">
+                  <p className="text-xs font-semibold text-emerald-900">Your Unique Reset Reference Code</p>
+                  <p className="text-2xl font-mono font-extrabold tracking-wider text-slate-900">
+                    {resetRequestCode}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(resetRequestCode);
+                      setCopiedCode(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedCode ? 'Copied Code' : 'Copy Reference Code'}
+                  </button>
+                </div>
+                {resetFeedback && <p className="text-xs text-slate-600 text-center">{resetFeedback}</p>}
+                <button
+                  type="button"
+                  onClick={closeResetModal}
+                  className="w-full rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
