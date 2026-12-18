@@ -11,6 +11,7 @@ import { FixedClock } from '../kernel/clock.js';
 import { getDb } from '../kernel/db.js';
 import { EscalationEvaluator } from '../modules/support/escalationEvaluator.js';
 import { HttpLLMClient } from '../modules/ai-assist/llmGateway.js';
+import { resetConfigCache } from '../kernel/config.js';
 
 describe('Pass 2 Verification — Escalation Tiers, Disciplinary Action, Timetable Status Matrix & Groq Client', () => {
   let instance: DarbAppInstance;
@@ -200,12 +201,23 @@ describe('Pass 2 Verification — Escalation Tiers, Disciplinary Action, Timetab
       ),
     );
 
+    const prevKey = process.env.LLM_API_KEY;
+    const prevEnabled = process.env.AI_ASSIST_ENABLED;
+    process.env.LLM_API_KEY = 'gsk_ci_test_key';
+    process.env.AI_ASSIST_ENABLED = 'true';
+    resetConfigCache();
+
     try {
       const res = await client.complete('Respond in JSON', 'Observed 4 absences');
       expect(res.ok).toBe(true);
       expect(res.content).toContain('Step 1');
     } finally {
       fetchSpy.mockRestore();
+      if (prevKey === undefined) delete process.env.LLM_API_KEY;
+      else process.env.LLM_API_KEY = prevKey;
+      if (prevEnabled === undefined) delete process.env.AI_ASSIST_ENABLED;
+      else process.env.AI_ASSIST_ENABLED = prevEnabled;
+      resetConfigCache();
     }
   });
 });
